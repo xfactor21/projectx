@@ -82,7 +82,7 @@ export default function WorkspaceAppV3(){
     if(!desktop||!path){setFileEntries([]);setFileMessage('Link a local folder to browse this project.');return}
     try{
       const items=await desktop.listProjectFiles(path,relativePath)
-      setFileDir(relativePath);setFileEntries(items);setFileMessage(items.length?'':'This folder is empty.')
+      setFileDir(relativePath);setFileEntries(items);setFileMessage(items.length>=250?'Showing up to 250 entries. Open a subfolder to narrow the list.':items.length?`${items.length} items loaded.`:'This folder is empty.')
     }catch(error){setFileEntries([]);setFileMessage(errorMessage(error,'Cannot read project folder.'))}
   },[desktop,sources])
 
