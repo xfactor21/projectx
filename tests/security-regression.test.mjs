@@ -145,10 +145,10 @@ test('v3.09 build identity matches app native and artifact metadata', () => {
   const android = read('.github/workflows/android-companion.yml')
   assert.match(version, /APP_VERSION = '3\.09'/)
   assert.match(version, /APP_SEMVER = '3\.0\.9'/)
-  assert.match(tauri, /"version": "3\.0\.8"/)
-  assert.match(cargo, /version = "3\.0\.8"/)
+  assert.match(tauri, /"version": "3\.0\.9"/)
+  assert.match(cargo, /version = "3\.0\.9"/)
   assert.match(windows, /ProjectX-12\.07-v3\.09-companion-quality/)
-  assert.match(android, /PROJECTX_ANDROID_VERSION: 3\.0\.8/)
+  assert.match(android, /PROJECTX_ANDROID_VERSION: 3\.0\.9/)
 })
 
 
