@@ -70,3 +70,15 @@ test('visual layer provides visible focus and reduced-motion support', () => {
   assert.match(designLayer, /prefers-reduced-motion: reduce/)
   assert.match(designLayer, /min-height: 44px/)
 })
+
+test('File Browser reports when a large folder may be capped', () => {
+  const workspace = read('src/WorkspaceAppV3.tsx')
+  assert.match(workspace, /Showing up to 250 entries/)
+  assert.match(workspace, /Filter this folder/)
+})
+
+test('Storefront cars and pedestrians have layered motion details', () => {
+  assert.match(designLayer, /px-v309-wheel-roll/)
+  assert.match(designLayer, /px-v309-ped-step/)
+  assert.match(designLayer, /prefers-reduced-motion: reduce/)
+})
