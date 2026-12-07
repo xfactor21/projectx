@@ -48,5 +48,5 @@ test('Preview exposes an explicit native fallback for sites that block framing',
 test('current identity is present', () => {
   assert.match(version, /APP_VERSION = '3\.08'/)
   assert.match(version, /APP_SEMVER = '3\.0\.8'/)
-  assert.match(version, /BUILD_DATE_TAG = 'Oct-30'/)
+  assert.match(version, /BUILD_DATE_TAG = '12.07'/)
 })
