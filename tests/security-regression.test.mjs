@@ -5,8 +5,8 @@ import { execFileSync } from 'node:child_process'
 
 const read = (path) => fs.readFileSync(path, 'utf8')
 
-test('release version is v3.08 after compact Command acceptance pass', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '3.0.8')
+test('release version is v3.09 after compact Command acceptance pass', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '3.0.9')
 })
 
 test('desktop Supabase sessions use protected persistence, not localStorage', () => {
@@ -137,7 +137,7 @@ test('project cards expose build runtime git and deployment as separate health f
 })
 
 
-test('v3.08 build identity matches app native and artifact metadata', () => {
+test('v3.09 build identity matches app native and artifact metadata', () => {
   const version = read('src/version.ts')
   const tauri = read('src-tauri/tauri.conf.json')
   const cargo = read('src-tauri/Cargo.toml')
