@@ -1,0 +1,56 @@
+/* project.X v3.09 — interaction feedback, accessible focus and motion safety. */
+:root {
+  --px-motion-fast: 140ms;
+  --px-motion-standard: 220ms;
+  --px-motion-ease: cubic-bezier(.2,.7,.25,1);
+}
+.theme-world button,
+.theme-world a,
+.theme-sound-control button {
+  transition:
+    color var(--px-motion-fast) var(--px-motion-ease),
+    background-color var(--px-motion-fast) var(--px-motion-ease),
+    border-color var(--px-motion-fast) var(--px-motion-ease),
+    box-shadow var(--px-motion-standard) var(--px-motion-ease),
+    transform var(--px-motion-fast) var(--px-motion-ease);
+}
+.theme-world :is(button,a):focus-visible,
+.theme-sound-control button:focus-visible,
+.workbook-v304 :is(button,input,select,textarea):focus-visible,
+.companion-shell :is(button,input,select,textarea):focus-visible {
+  outline: 2px solid #55e8ff;
+  outline-offset: 3px;
+}
+.theme-project-actions.compact button { min-height: 38px; }
+.theme-sound-control button { min-height: 40px; }
+.workbook-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.workbook-backup-actions button {
+  min-height: 36px;
+  padding: 7px 10px;
+}
+.theme-sound-notice {
+  max-width: 220px;
+  color: #ffb6d8;
+  font-size: 11px;
+}
+@media (max-width: 720px) {
+  .theme-project-actions.compact button,
+  .workbook-backup-actions button { min-height: 44px; }
+  .workbook-backup-actions { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
