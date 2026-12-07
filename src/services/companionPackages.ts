@@ -64,7 +64,8 @@ async function uploadOnce(file: File, session: SupabaseSession, storagePath: str
     request.open('POST', `${getSupabaseUrl()}/storage/v1/object/${BUCKET}/${encodedObjectPath(storagePath)}`)
     for (const [name, value] of Object.entries(baseHeaders(session))) request.setRequestHeader(name, value)
     request.setRequestHeader('Content-Type', 'application/zip')
-    request.setRequestHeader('x-upsert', 'false')
+    // A unique object path plus upsert makes retries safe if storage accepted an upload but its response was lost.
+    request.setRequestHeader('x-upsert', 'true')
     request.setRequestHeader('cache-control', 'no-store')
     request.upload.onprogress = (event) => {
       const total = event.lengthComputable ? event.total : file.size
