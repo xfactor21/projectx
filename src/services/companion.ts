@@ -89,7 +89,7 @@ export async function listRemoteActions(limit = 100): Promise<RemoteAction[]> {
 }
 
 export async function claimPendingActions(deviceId: string): Promise<RemoteAction[]> {
-  return companionRequest<RemoteAction[]>(`/rest/v1/projectx_remote_actions?select=*&target_device_id=eq.${encodeURIComponent(deviceId)}&status=in.(approved,pending)&order=created_at.asc`)
+  return companionRequest<RemoteAction[]>(`/rest/v1/projectx_remote_actions?select=*&target_device_id=eq.${encodeURIComponent(deviceId)}&status=eq.approved&order=created_at.asc`)
 }
 
 export async function updateRemoteAction(id: string, status: RemoteActionStatus, result?: Record<string, unknown>): Promise<RemoteAction[]> {
