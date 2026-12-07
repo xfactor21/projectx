@@ -130,6 +130,7 @@ export default function CompanionApp() {
     if (!quiet) setRefreshing(true)
     try {
       let connectionMessage = ''
+      let companionError = ''
       const activeSession = await getFreshSession(current)
       if (!activeSession) throw new Error('Sign in again to reconnect Companion.')
       if (activeSession.access_token !== current.access_token) setSession(activeSession)
@@ -168,9 +169,10 @@ export default function CompanionApp() {
           ? `${selectedHost.name} is online with ${selectedHost.capabilities?.filter((item) => item.startsWith('project:')).length || 0} local projects.`
           : selectedHost ? `${selectedHost.name} has not checked in recently.` : 'No Windows host has checked in yet.'
       } catch (error) {
-        if (!quiet) setMessage(error instanceof Error ? error.message : 'Companion services are unavailable.')
+        companionError = error instanceof Error ? error.message : 'Companion services are unavailable.'
       }
-      if (!quiet) setMessage(`${cloud.length} projects synced. ${connectionMessage}`)
+      if (companionError) setMessage(`${cloud.length} projects synced. Companion connection issue: ${companionError}`)
+      else if (!quiet) setMessage(`${cloud.length} projects synced. ${connectionMessage}`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to load companion data.')
     } finally {
@@ -178,6 +180,8 @@ export default function CompanionApp() {
       if (!quiet) setRefreshing(false)
     }
   }
+
+  const hasActiveActions = actions.some((action) => ['pending', 'approved', 'running'].includes(action.status || ''))
 
   useEffect(() => {
     const changed = () => setConfigured(isSupabaseConfigured())
@@ -188,9 +192,17 @@ export default function CompanionApp() {
   useEffect(() => {
     if (!session) return
     const initial = window.setTimeout(() => void refresh(session), 0)
-    const timer = window.setInterval(() => void refresh(session, true), REFRESH_MS)
-    return () => { window.clearTimeout(initial); window.clearInterval(timer) }
-  }, [session])
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void refresh(session, true)
+    }
+    const timer = window.setInterval(refreshVisible, hasActiveActions ? 4_000 : REFRESH_MS)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [session, hasActiveActions])
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 5000)
@@ -237,7 +249,7 @@ export default function CompanionApp() {
       const action = rows[0]
       if (!action?.id) throw new Error('The remote action was not created.')
       await updateRemoteAction(action.id, 'approved')
-      setMessage(`${project.name}: action sent to ${windowsDevice.name}.`)
+      setMessage(`${project.name}: action queued for ${windowsDevice.name}. Waiting for the Windows host to confirm completion.`)
       setTab('actions')
       await refresh(session, true)
     } catch (error) {
@@ -280,7 +292,7 @@ export default function CompanionApp() {
       const next = rows[0]
       if (!next?.id) throw new Error('The retry action could not be created.')
       await updateRemoteAction(next.id, 'approved')
-      setMessage(`${actionLabel(action)} queued again.`)
+      setMessage(`${actionLabel(action)} queued again. Waiting for the Windows host to confirm completion.`)
       setActionFilter('active')
       await refresh(session, true)
     } catch (error) {
@@ -310,7 +322,7 @@ export default function CompanionApp() {
       setLastPackageActionId(action.id)
       await updateRemoteAction(action.id, 'approved')
       const offline = !isFresh(windowsDevice)
-      setMessage(offline ? `${packageFile.name} queued. ${windowsDevice.name} will receive it when it comes online.` : `${packageFile.name} sent to ${windowsDevice.name}.`)
+      setMessage(offline ? `${packageFile.name} uploaded and queued. ${windowsDevice.name} will process it when online.` : `${packageFile.name} uploaded and queued for ${windowsDevice.name}. Waiting for Windows to confirm import.`)
       setPackageFile(null)
       setUploadProgress(null)
       setPackageTarget('')
@@ -342,7 +354,7 @@ export default function CompanionApp() {
       await updateRemoteAction(action.id, 'approved')
       if (destination === 'mobile') localStorage.setItem(PENDING_MOBILE_LAUNCH_KEY, action.id)
       setLaunchProject(null)
-      setMessage(destination === 'mobile' ? `Starting ${project.name} on the PC. The preview will open here when its LAN address is ready.` : `Starting ${project.name} in project.X Preview on the PC.`)
+      setMessage(destination === 'mobile' ? `Launch request queued for ${project.name}. The preview will open here after Windows confirms the server and LAN address.` : `Launch request queued for ${project.name}. Waiting for Windows to start the project.X Preview.`)
       setTab('actions')
       await refresh(session, true)
     } catch (error) {
