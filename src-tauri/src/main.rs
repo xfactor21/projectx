@@ -819,7 +819,6 @@ fn main() {
             imports::preview_zip_merge,
             imports::apply_zip_merge,
             imports::create_vite_project,
-            imports::run_dev_project,
             imports::stop_dev_project,
             workspace_backup::save_workspace_backup,
             workspace_backup::select_workspace_backup

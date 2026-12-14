@@ -1,4 +1,4 @@
-import { getDesktopHost } from './desktop'
+import { apiUrl } from './apiOrigin'
 import { loadSession } from './supabase'
 
 export type VercelDeployment = {
@@ -16,17 +16,6 @@ export type VercelIntegrationResponse = {
   connected: boolean
   deployments: VercelDeployment[]
   message?: string
-}
-
-const HOSTED_API_ORIGIN = (import.meta.env.VITE_PROJECTX_API_ORIGIN || 'https://projectx-tau-six.vercel.app').replace(/\/$/, '')
-
-function isNativeShell() {
-  if (getDesktopHost()) return true
-  return Boolean((window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.())
-}
-
-function apiUrl(path: string) {
-  return isNativeShell() ? `${HOSTED_API_ORIGIN}${path}` : path
 }
 
 export async function fetchVercelDeployments(): Promise<VercelIntegrationResponse> {

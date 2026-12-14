@@ -98,10 +98,14 @@ test('provider UX distinguishes disconnected, expired and unavailable states', (
 })
 
 test('native Vercel deployment API uses production origin and native-safe CORS', () => {
-  const client = read('src/services/vercel.ts')
+  const origin = read('src/services/apiOrigin.ts')
+  const deploy = read('src/services/vercelDeploy.ts')
+  const github = read('src/services/github.ts')
   const api = read('api/vercel-projects.ts')
-  assert.match(client, /projectx-tau-six\.vercel\.app/)
-  assert.doesNotMatch(client, /projectx-git-develop-xfactor21s-projects/)
+  assert.match(origin, /projectx-tau-six\.vercel\.app/)
+  assert.doesNotMatch(origin, /projectx-git-develop-xfactor21s-projects/)
+  assert.match(deploy, /apiUrl\('\/api\/vercel-deploy'\)/)
+  assert.match(github, /apiUrl\('\/api\/provider-resources\?provider=github'\)/)
   assert.match(api, /applyProviderCors/)
   assert.match(api, /\.\/_auth\.js/)
   assert.match(api, /\.\/_provider-store\.js/)

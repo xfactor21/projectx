@@ -17,7 +17,7 @@ export async function deployGitHubProject(input: {
   const session = loadSession()
   if (!session) return { ok: false, message: 'Sign in before deploying through Vercel.' }
   try {
-    const response = await fetch('/api/vercel-deploy', {
+    const response = await fetch(apiUrl('/api/vercel-deploy'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
       body: JSON.stringify({ ...input, confirm: true }),
@@ -30,3 +30,4 @@ export async function deployGitHubProject(input: {
   }
 }
 import { loadSession } from './supabase'
+import { apiUrl } from './apiOrigin'
