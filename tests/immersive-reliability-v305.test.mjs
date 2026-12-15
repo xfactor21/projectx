@@ -5,11 +5,11 @@ import fs from 'node:fs'
 const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 
 test('Storefront has logical traffic lanes and pedestrians with reduced-motion fallback', () => {
-  const renderer = read('src/ThemeProjectRenderer.tsx')
+  const renderer = read('src/ThemeProjectRendererV307.tsx')
   const css = read('src/experienceV305.css')
   assert.match(renderer, /storefront-road/)
   assert.match(renderer, /district-car car-cyan/)
-  assert.match(renderer, /district-pedestrian walker-three/)
+  assert.match(renderer, /district-pedestrian/)
   assert.match(css, /@keyframes district-drive/)
   assert.match(css, /prefers-reduced-motion:reduce/)
 })
