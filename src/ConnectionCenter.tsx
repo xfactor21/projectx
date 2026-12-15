@@ -139,7 +139,7 @@ export default function ConnectionCenter() {
       <button type="button" disabled={busy || !isSupabaseConfigured()} onClick={() => oauthLogin('google')}>Continue with Google</button>
       <button type="button" disabled={busy || !isSupabaseConfigured()} onClick={() => oauthLogin('github')}>Continue with GitHub</button>
     </div>
-    <small>Google/GitHub here only prove your project.X identity. GitHub/Vercel API access is authorized separately in step 2.</small>
+    <small>Continue with GitHub signs you in and connects GitHub API access in one step. Google is identity-only; Vercel is authorized separately in step 2.</small>
   </div> : null
 
   return createPortal(<div className="connection-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setTarget(null) }}>
