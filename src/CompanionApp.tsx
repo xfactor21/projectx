@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchCloudProjects, getFreshSession, isSupabaseConfigured, loadSession, signInWithPassword, signOut } from './services/supabase'
+import { fetchCloudProjects, getFreshSession, isSupabaseConfigured, loadSession, signInWithOAuth, signInWithPassword, signOut, type OAuthIdentityProvider } from './services/supabase'
 import { listCompanionDevices, listRemoteActions, queueRemoteAction, registerCompanionDevice, updateRemoteAction } from './services/companion'
 import { uploadCompanionZip, type CompanionUploadProgress } from './services/companionPackages'
 import { APP_VERSION } from './version'
@@ -224,6 +224,11 @@ export default function CompanionApp() {
     }
   }
 
+  function oauthLogin(provider: OAuthIdentityProvider) {
+    try { setMessage(signInWithOAuth(provider)) }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'OAuth sign-in could not start.') }
+  }
+
   async function logout() {
     await signOut(session)
     setSession(null)
@@ -395,6 +400,10 @@ export default function CompanionApp() {
         <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
         <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void login()} /></label>
         <button type="button" disabled={busy || !configured} onClick={() => void login()}>{busy ? 'Connecting…' : configured ? 'Connect companion' : 'Cloud service unavailable'}</button>
+        <div className="companion-oauth-actions">
+          <button type="button" disabled={busy || !configured} onClick={() => oauthLogin('google')}>Continue with Google</button>
+          <button type="button" disabled={busy || !configured} onClick={() => oauthLogin('github')}>Continue with GitHub</button>
+        </div>
         <small className="companion-auth-message" aria-live="polite">{message}</small>
       </section>
     </div>
