@@ -1,4 +1,5 @@
 import { getDesktopHost } from './desktop'
+import { apiUrl } from './apiOrigin'
 const BUILD_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 const BUILD_SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || ''
 const CONFIG_KEY = 'projectx.supabase.config.v1'
@@ -219,10 +220,11 @@ export async function signInWithPassword(email: string, password: string): Promi
 export type OAuthIdentityProvider = 'google' | 'github'
 
 // Identity sign-in (who you are to project.X Cloud) via Supabase Auth.
-// This is separate from provider authorization (GitHub/Vercel API access
-// granted in ConnectionCenter): a GitHub identity login does not by itself
-// grant project.X any GitHub API token, and authorizing GitHub API access
-// does not sign you into project.X. Email/password remains available.
+// GitHub sign-in flows through: Supabase returns a GitHub provider_token,
+// which we hand to the project.X API to validate and store encrypted as the
+// in-app GitHub connection, so one GitHub sign-in covers both identity and
+// GitHub API access. Google is identity-only. Vercel authorization remains
+// a separate ConnectionCenter step. Email/password remains available.
 export function oauthRedirectUrl(): string {
   // Return to the surface that started the flow: hosted web origin,
   // tauri://localhost on Windows, https://localhost in the Android shell.
@@ -233,6 +235,10 @@ export function oauthRedirectUrl(): string {
 export function buildOAuthAuthorizeUrl(provider: OAuthIdentityProvider, redirectTo: string = oauthRedirectUrl()): string {
   if (!isSupabaseConfigured()) throw new Error('project.X Cloud is unavailable in this build, so Google/GitHub sign-in cannot start.')
   const params = new URLSearchParams({ provider, redirect_to: redirectTo })
+  // GitHub: request API scopes at sign-in so the returned provider_token can
+  // power in-app GitHub features (repo list incl. private) without a second
+  // authorization. Google needs no extra scopes (identity only).
+  if (provider === 'github') params.set('scopes', 'read:user user:email repo')
   return `${getSupabaseUrl()}/auth/v1/authorize?${params}`
 }
 
@@ -267,6 +273,28 @@ export async function completeOAuthRedirect(): Promise<SupabaseSession | null> {
   if (!session) throw new Error('OAuth sign-in returned an invalid session. Try again or use email sign-in.')
   await saveSessionVerified(session)
   cleanUrl()
+  // GitHub flow-through: capture the provider token Supabase returned and
+  // hand it to the API for validation + encrypted storage. Never persist it
+  // client-side. Failure is non-fatal: identity sign-in already succeeded
+  // and GitHub can still be authorized separately in ConnectionCenter.
+  const providerToken = hash.get('provider_token')
+  if (providerToken) {
+    try {
+      const response = await fetch(apiUrl('/api/provider-token'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'github', providerToken }),
+      })
+      const body = await response.json().catch(() => ({})) as { connected?: boolean; message?: string }
+      window.dispatchEvent(new CustomEvent('projectx:github-flow-through', {
+        detail: { connected: Boolean(response.ok && body.connected), message: body.message || '' },
+      }))
+    } catch {
+      window.dispatchEvent(new CustomEvent('projectx:github-flow-through', {
+        detail: { connected: false, message: 'GitHub API connection could not be stored; authorize GitHub in ConnectionCenter.' },
+      }))
+    }
+  }
   return session
 }
 
