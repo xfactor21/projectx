@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { connectProvider, fetchProviderConnection, type ProviderConnectionState, type ProviderId } from './services/providerConnections'
-import { isSupabaseConfigured, loadSession, signInWithPassword, type SupabaseSession } from './services/supabase'
+import { isSupabaseConfigured, loadSession, signInWithOAuth, signInWithPassword, type OAuthIdentityProvider, type SupabaseSession } from './services/supabase'
 
 type ConnectionTarget = 'companion' | ProviderId
 type HostStatus = {
@@ -96,6 +96,11 @@ export default function ConnectionCenter() {
     } finally { setBusy(false) }
   }
 
+  function oauthLogin(provider: OAuthIdentityProvider) {
+    try { setMessage(signInWithOAuth(provider)) }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'OAuth sign-in could not start.') }
+  }
+
   async function connect(next: ProviderId) {
     setBusy(true)
     try {
@@ -130,6 +135,11 @@ export default function ConnectionCenter() {
     <label><span>project.X email</span><input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
     <label><span>project.X password</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void login()} /></label>
     <button className="connection-primary" type="button" disabled={busy || !isSupabaseConfigured()} onClick={() => void login()}>{busy ? 'Signing in…' : 'Sign in to project.X Cloud'}</button>
+    <div className="connection-oauth-actions">
+      <button type="button" disabled={busy || !isSupabaseConfigured()} onClick={() => oauthLogin('google')}>Continue with Google</button>
+      <button type="button" disabled={busy || !isSupabaseConfigured()} onClick={() => oauthLogin('github')}>Continue with GitHub</button>
+    </div>
+    <small>Google/GitHub here only prove your project.X identity. GitHub/Vercel API access is authorized separately in step 2.</small>
   </div> : null
 
   return createPortal(<div className="connection-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setTarget(null) }}>
