@@ -19,10 +19,16 @@ test('email, Google and GitHub identity sign-in all exist', () => {
   assert.match(read('src/main.tsx'), /completeOAuthRedirect\(\)/)
 })
 
-test('identity sign-in stays distinct from provider API authorization', () => {
+test('GitHub sign-in flows through to in-app GitHub API access', () => {
   const center = read('src/ConnectionCenter.tsx')
-  assert.match(center, /only prove your project\.X identity/)
-  assert.match(center, /authorized separately in step 2/)
+  assert.match(center, /Continue with GitHub signs you in and connects GitHub API access in one step/)
   const supabase = read('src/services/supabase.ts')
-  assert.match(supabase, /does not by itself/)
+  assert.match(supabase, /scopes', 'read:user user:email repo'/)
+  assert.match(supabase, /provider_token/)
+  assert.match(supabase, /\/api\/provider-token/)
+  const endpoint = read('api/provider-token.ts')
+  assert.match(endpoint, /requireUser/)
+  assert.match(endpoint, /api\.github\.com\/user/)
+  assert.match(endpoint, /encryptToken\(providerToken\)/)
+  assert.match(endpoint, /saveProviderConnection/)
 })
