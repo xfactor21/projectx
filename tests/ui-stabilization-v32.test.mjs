@@ -9,6 +9,7 @@ const density = fs.readFileSync(new URL('../src/desktopDensityV303.css', import.
 const switcher = fs.readFileSync(new URL('../src/ThemeSwitcher.tsx', import.meta.url), 'utf8')
 const main = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
 const providerClient = fs.readFileSync(new URL('../src/services/providerConnections.ts', import.meta.url), 'utf8')
+const apiOrigin = fs.readFileSync(new URL('../src/services/apiOrigin.ts', import.meta.url), 'utf8')
 const providerFiles = [
   '../api/provider-status.ts',
   '../api/provider-connect.ts',
@@ -53,8 +54,9 @@ test('connection auth fields are constrained and responsive', () => {
 })
 
 test('native provider client uses stable production API rather than preview alias', () => {
-  assert.match(providerClient, /https:\/\/projectx-tau-six\.vercel\.app/)
-  assert.doesNotMatch(providerClient, /projectx-git-develop-xfactor21s-projects\.vercel\.app/)
+  assert.match(apiOrigin, /https:\/\/projectx-tau-six\.vercel\.app/)
+  assert.match(providerClient, /from '\.\/apiOrigin'/)
+  assert.doesNotMatch(apiOrigin, /projectx-git-develop-xfactor21s-projects\.vercel\.app/)
 })
 
 test('provider server functions use deploy-safe ESM relative imports', () => {
