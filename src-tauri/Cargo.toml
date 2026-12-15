@@ -1,6 +1,6 @@
 [package]
 name = "projectx-desktop"
-version = "3.0.9"
+version = "3.1.0"
 description = "project.X Windows desktop host"
 authors = ["planet.X"]
 edition = "2021"
