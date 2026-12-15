@@ -4,7 +4,7 @@ project.X is a standalone Windows project manager built with Tauri, React, TypeS
 
 This README describes only functionality that exists in the current codebase.
 
-Current stabilization build: **v3.09** (`3.0.9`), with Windows and Android artifacts named `ProjectX-12.07-v3.09-companion-quality`.
+Current stabilization build: **v3.10** (`3.1.0`), with Windows and Android artifacts named `ProjectX-12.15-v3.10-companion-quality`.
 
 ## Requirements
 
