@@ -1,3 +1,5 @@
+import { apiUrl } from './apiOrigin'
+
 const SOURCE_PRODUCT = 'project-x'
 const SOURCE_SURFACE = 'web-app'
 const SESSION_KEY = 'planetx_analytics_session'
@@ -32,7 +34,7 @@ export function trackPlanetXEvent(event: string, properties: Record<string, unkn
     platform: (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || 'web',
     properties: { referrer: document.referrer || '', ...properties },
   }
-  void fetch('/api/analytics', {
+  void fetch(apiUrl('/api/analytics'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
