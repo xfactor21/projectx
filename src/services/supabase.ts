@@ -216,6 +216,60 @@ export async function signInWithPassword(email: string, password: string): Promi
   await saveSessionVerified(session)
   return session
 }
+export type OAuthIdentityProvider = 'google' | 'github'
+
+// Identity sign-in (who you are to project.X Cloud) via Supabase Auth.
+// This is separate from provider authorization (GitHub/Vercel API access
+// granted in ConnectionCenter): a GitHub identity login does not by itself
+// grant project.X any GitHub API token, and authorizing GitHub API access
+// does not sign you into project.X. Email/password remains available.
+export function oauthRedirectUrl(): string {
+  // Return to the surface that started the flow: hosted web origin,
+  // tauri://localhost on Windows, https://localhost in the Android shell.
+  // Each origin must be allowlisted in Supabase Auth redirect URLs.
+  return `${window.location.origin}/?auth=oauth`
+}
+
+export function buildOAuthAuthorizeUrl(provider: OAuthIdentityProvider, redirectTo: string = oauthRedirectUrl()): string {
+  if (!isSupabaseConfigured()) throw new Error('project.X Cloud is unavailable in this build, so Google/GitHub sign-in cannot start.')
+  const params = new URLSearchParams({ provider, redirect_to: redirectTo })
+  return `${getSupabaseUrl()}/auth/v1/authorize?${params}`
+}
+
+export function signInWithOAuth(provider: OAuthIdentityProvider): string {
+  const url = buildOAuthAuthorizeUrl(provider)
+  // Navigate the current surface (browser tab, Tauri webview, or Companion
+  // webview) so the Supabase session returns to this same app instance.
+  window.location.assign(url)
+  return `Redirecting to ${provider === 'google' ? 'Google' : 'GitHub'} sign-in…`
+}
+
+export async function completeOAuthRedirect(): Promise<SupabaseSession | null> {
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const cleanUrl = () => window.history.replaceState(null, '', `${window.location.pathname}${window.location.search.replace(/[?&]auth=oauth/, '')}`)
+  const error = hash.get('error_description') || hash.get('error')
+  if (error) {
+    cleanUrl()
+    throw new Error(`OAuth sign-in failed: ${error}. Email sign-in is still available.`)
+  }
+  const accessToken = hash.get('access_token')
+  if (!accessToken) return null
+  const user = await request<SupabaseUser>('/auth/v1/user', { method: 'GET' }, accessToken)
+  const expiresIn = Number(hash.get('expires_in') || 3600)
+  const session = parseSession({
+    access_token: accessToken,
+    refresh_token: hash.get('refresh_token') || undefined,
+    expires_in: expiresIn,
+    expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+    token_type: hash.get('token_type') || 'bearer',
+    user,
+  })
+  if (!session) throw new Error('OAuth sign-in returned an invalid session. Try again or use email sign-in.')
+  await saveSessionVerified(session)
+  cleanUrl()
+  return session
+}
+
 export async function refreshSession(session = loadSession()): Promise<SupabaseSession | null> {
   if (!session?.refresh_token) return session
   const result = await request<unknown>('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: session.refresh_token }) })
