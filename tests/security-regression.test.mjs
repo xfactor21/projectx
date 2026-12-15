@@ -46,12 +46,14 @@ test('Companion connection panel signs into cloud directly', () => {
 
 test('native provider auth uses the stable production API', () => {
   const client = read('src/services/providerConnections.ts')
+  const origin = read('src/services/apiOrigin.ts')
   const vercel = read('src/services/vercel.ts')
   const cors = read('api/_cors.ts')
   const connect = read('api/provider-connect.ts')
-  assert.match(client, /VITE_PROJECTX_API_ORIGIN/)
-  assert.match(client, /projectx-tau-six\.vercel\.app/)
-  assert.doesNotMatch(client, /projectx-git-develop-xfactor21s-projects\.vercel\.app/)
+  assert.match(origin, /VITE_PROJECTX_API_ORIGIN/)
+  assert.match(client, /from '\.\/apiOrigin'/)
+  assert.match(origin, /projectx-tau-six\.vercel\.app/)
+  assert.doesNotMatch(origin, /projectx-git-develop-xfactor21s-projects\.vercel\.app/)
   assert.match(client, /apiUrl\('\/api\/provider-connect'\)/)
   assert.match(vercel, /apiUrl\('\/api\/vercel-projects'\)/)
   assert.match(cors, /Access-Control-Allow-Origin/)
