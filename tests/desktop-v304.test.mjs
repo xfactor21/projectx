@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 const read=p=>fs.readFileSync(p,'utf8')
 const app=read('src/WorkspaceAppV3.tsx')
-const cards=read('src/ThemeProjectRenderer.tsx')
+const cards=read('src/ThemeProjectRendererV307.tsx')
 const css=read('src/experienceV308.css')
 const browser=read('src-tauri/src/file_browser.rs')
 const native=read('src-tauri/src/main.rs')
