@@ -55,6 +55,8 @@ export function installTauriDesktopBridge(): boolean {
     },
     openExternalPreview: (url) => invoke<void>('open_preview_window', { projectId: 'external', projectName: 'Preview', url }),
     openExternalUrl: (url) => invoke<void>('open_external_url', { url }),
+    renameProjectFolder: (path, newName) => invoke<DesktopProjectSummary>('rename_project_folder', { path, newName }),
+    deleteProjectFolder: (path) => invoke<void>('delete_project_folder', { path }),
     openInExplorer: (path) => invoke<void>('open_in_explorer', { path }),
     openInTerminal: (path) => invoke<void>('open_in_terminal', { path }),
     gitStatus: (path) => invoke<DesktopProjectSummary['git']>('git_status', { path }),

@@ -57,12 +57,12 @@ test('Workbook supports project-scoped JSON backup and restore with validation',
 })
 
 test('v3.09 version, Windows and Android artifact labels agree', () => {
-  assert.match(version, /APP_VERSION = '3\.10'/)
-  assert.match(version, /APP_SEMVER = '3\.1\.0'/)
-  assert.match(windowsWorkflow, /ProjectX-12\.15-v3\.10-companion-quality/)
-  assert.match(androidWorkflow, /ProjectX-12\.15-v3\.10-companion-quality/)
-  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION: 3\.1\.0/)
-  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION_CODE_BASE: 310000/)
+  assert.match(version, /APP_VERSION = '3\.11'/)
+  assert.match(version, /APP_SEMVER = '3\.1\.1'/)
+  assert.match(windowsWorkflow, /ProjectX-12\.15-v3\.11-companion-quality/)
+  assert.match(androidWorkflow, /ProjectX-12\.15-v3\.11-companion-quality/)
+  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION: 3\.1\.1/)
+  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION_CODE_BASE: 311000/)
 })
 
 test('visual layer provides visible focus and reduced-motion support', () => {

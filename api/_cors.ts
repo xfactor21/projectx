@@ -6,13 +6,14 @@ const ALLOWED_ORIGINS = new Set([
   'https://tauri.localhost',
   'http://localhost',
   'https://localhost',
-  'https://projectx-tau-six.vercel.app',
+  'capacitor://localhost',
   'https://projectx-xfactor21s-projects.vercel.app',
 ])
 
 export function applyProviderCors(request: any, response: any): boolean {
   const origin = String(request.headers?.origin || '')
-  if (origin && (ALLOWED_ORIGINS.has(origin) || /^https:\/\/projectx-[a-z0-9-]+-xfactor21s-projects\.vercel\.app$/i.test(origin))) {
+  const configuredOrigin = String(process.env.PROJECTX_API_ORIGIN || '').replace(/\/$/, '')
+  if (origin && (ALLOWED_ORIGINS.has(origin) || origin === configuredOrigin || /^https:\/\/projectx-[a-z0-9-]+-xfactor21s-projects\.vercel\.app$/i.test(origin))) {
     response.setHeader('Access-Control-Allow-Origin', origin)
     response.setHeader('Vary', 'Origin')
   }

@@ -18,25 +18,20 @@ function loadResolveApiUrl() {
   const source = read('src/services/apiOrigin.ts')
   const match = source.match(/export function resolveApiUrl[\s\S]*?\n}/)
   assert.ok(match, 'resolveApiUrl must exist in src/services/apiOrigin.ts')
-  const originMatch = source.match(/VITE_PROJECTX_API_ORIGIN \|\| '([^']+)'/)
-  assert.ok(originMatch, 'HOSTED_API_ORIGIN default must exist in src/services/apiOrigin.ts')
+  assert.doesNotMatch(source, /projectx-tau-six/, 'native builds must not default to the paused web UI origin')
   const js = match[0]
     .replace('export function resolveApiUrl', 'function resolveApiUrl')
     .replace(/: string/g, '')
     .replace(/: boolean/g, '')
-  return new Function('HOSTED_API_ORIGIN', `${js}\nreturn resolveApiUrl`)(originMatch[1])
+  return new Function('HOSTED_API_ORIGIN', 'API_NOT_CONFIGURED_MESSAGE', `${js}\nreturn resolveApiUrl`)('', 'API not configured')
 }
 
 test('resolveApiUrl prefixes the hosted origin only in native shells', () => {
   const resolveApiUrl = loadResolveApiUrl()
-  assert.equal(
-    resolveApiUrl('/api/vercel-deploy', true),
-    'https://projectx-tau-six.vercel.app/api/vercel-deploy',
-  )
-  assert.equal(
-    resolveApiUrl('/api/provider-resources?provider=github', true),
-    'https://projectx-tau-six.vercel.app/api/provider-resources?provider=github',
-  )
+  // No configured origin in a native shell: clear error, never a blind call
+  // to the paused web deployment.
+  assert.throws(() => resolveApiUrl('/api/vercel-deploy', true), /API not configured/)
+  assert.throws(() => resolveApiUrl('/api/provider-resources?provider=github', true), /API not configured/)
   assert.equal(resolveApiUrl('/api/vercel-deploy', false), '/api/vercel-deploy')
   assert.equal(
     resolveApiUrl('/api/provider-resources?provider=github', false),
@@ -66,8 +61,8 @@ test('no source file fetches a bare relative /api path', () => {
 })
 
 test('deploy and GitHub listing call the hosted API through apiUrl', () => {
-  assert.match(read('src/services/vercelDeploy.ts'), /fetch\(apiUrl\('\/api\/vercel-deploy'\)/)
-  assert.match(read('src/services/github.ts'), /fetch\(apiUrl\('\/api\/provider-resources\?provider=github'\)/)
-  assert.match(read('src/services/vercel.ts'), /from '\.\/apiOrigin'/)
-  assert.match(read('src/services/providerConnections.ts'), /from '\.\/apiOrigin'/)
+  assert.match(read('src/services/vercelDeploy.ts'), /apiFetch\('\/api\/vercel-deploy'/)
+  assert.match(read('src/services/github.ts'), /apiFetch\('\/api\/provider-resources\?provider=github'/)
+  assert.match(read('src/services/vercel.ts'), /apiFetch\('\/api\/vercel-projects'/)
+  assert.match(read('src/services/providerConnections.ts'), /apiFetch\(`\/api\//)
 })

@@ -54,7 +54,7 @@ test('connection auth fields are constrained and responsive', () => {
 })
 
 test('native provider client uses stable production API rather than preview alias', () => {
-  assert.match(apiOrigin, /https:\/\/projectx-tau-six\.vercel\.app/)
+  assert.doesNotMatch(apiOrigin, /projectx-tau-six\.vercel\.app/) // v3.11: build-configured API origin only
   assert.match(providerClient, /from '\.\/apiOrigin'/)
   assert.doesNotMatch(apiOrigin, /projectx-git-develop-xfactor21s-projects\.vercel\.app/)
 })

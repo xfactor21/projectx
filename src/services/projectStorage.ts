@@ -75,3 +75,27 @@ export function deleteProjectAndLocalSource(projectId: string): void {
       .catch(() => undefined)
   }
 }
+
+/** Patch one project record in place and notify listeners. Returns the updated record. */
+export function updateProjectRecord<T extends JsonRecord & { id: string; name: string }>(
+  projectId: string,
+  patch: Record<string, unknown>,
+): T | null {
+  const projects = readProjects()
+  const index = projects.findIndex((project) => project.id === projectId)
+  if (index < 0) return null
+  const next = { ...projects[index], ...patch }
+  if (!isProjectRecord(next)) throw new Error('That project update was invalid and was not saved.')
+  projects[index] = next
+  localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects))
+  window.dispatchEvent(new CustomEvent('projectx:projects-changed'))
+  return next as T
+}
+
+/** Point a project's local source at a renamed folder. */
+export function updateLocalSourcePath(projectId: string, path: string): void {
+  const sources = readLocalSources().map((source) =>
+    source.projectId === projectId ? { ...source, path } : source)
+  localStorage.setItem(LOCAL_SOURCES_KEY, JSON.stringify(sources))
+  window.dispatchEvent(new CustomEvent('projectx:projects-changed'))
+}

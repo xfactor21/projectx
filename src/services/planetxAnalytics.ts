@@ -1,4 +1,4 @@
-import { apiUrl } from './apiOrigin'
+import { apiUrl, isApiConfigured } from './apiOrigin'
 
 const SOURCE_PRODUCT = 'project-x'
 const SOURCE_SURFACE = 'web-app'
@@ -34,6 +34,7 @@ export function trackPlanetXEvent(event: string, properties: Record<string, unkn
     platform: (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || 'web',
     properties: { referrer: document.referrer || '', ...properties },
   }
+  if (!isApiConfigured()) return
   void fetch(apiUrl('/api/analytics'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

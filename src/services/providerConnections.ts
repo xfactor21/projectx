@@ -1,4 +1,4 @@
-import { apiUrl } from './apiOrigin'
+import { apiFetch } from './apiOrigin'
 import { loadSession } from './supabase'
 import { openHostedLink } from './externalLinks'
 
@@ -32,8 +32,8 @@ export async function fetchProviderConnection(provider: ProviderId, includeResou
   }
   try {
     const endpoint = includeResources ? 'provider-resources' : 'provider-status'
-    const response = await fetch(apiUrl(`/api/${endpoint}?provider=${provider}`), { headers: { Authorization: `Bearer ${session.access_token}` } })
-    const body = await response.json() as { connected?: boolean; resources?: unknown[]; message?: string }
+    const response = await apiFetch(`/api/${endpoint}?provider=${provider}`, { headers: { Authorization: `Bearer ${session.access_token}` } })
+    const body = await response.json().catch(() => ({})) as { connected?: boolean; resources?: unknown[]; message?: string }
     const connected = Boolean(body.connected && response.ok)
     const normalizedMessage = String(body.message || '')
     const expired = !connected && /renew|expired|invalid/i.test(normalizedMessage)
@@ -61,12 +61,12 @@ export async function fetchProviderConnection(provider: ProviderId, includeResou
 export async function connectProvider(provider: ProviderId): Promise<string> {
   const session = loadSession()
   if (!session) throw new Error(`Sign in to project.X Cloud first. That only establishes your project.X identity; ${providerName(provider)} authorization is a separate step.`)
-  const response = await fetch(apiUrl('/api/provider-connect'), {
+  const response = await apiFetch('/api/provider-connect', {
     method: 'POST',
     headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ provider }),
   })
-  const body = await response.json() as { authorizationUrl?: string; message?: string }
+  const body = await response.json().catch(() => ({})) as { authorizationUrl?: string; message?: string }
   if (!response.ok || !body.authorizationUrl) throw new Error(body.message || `Unable to start ${providerName(provider)} authorization.`)
   await openHostedLink(body.authorizationUrl)
   return `${providerName(provider)} authorization opened in your browser.`

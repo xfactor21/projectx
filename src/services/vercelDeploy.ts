@@ -17,17 +17,17 @@ export async function deployGitHubProject(input: {
   const session = loadSession()
   if (!session) return { ok: false, message: 'Sign in before deploying through Vercel.' }
   try {
-    const response = await fetch(apiUrl('/api/vercel-deploy'), {
+    const response = await apiFetch('/api/vercel-deploy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
       body: JSON.stringify({ ...input, confirm: true }),
     })
-    const body = await response.json() as VercelDeployResult
+    const body = await response.json().catch(() => ({})) as VercelDeployResult
     if (!response.ok) return { ok: false, message: body.message || `Deployment failed (${response.status}).` }
     return body
-  } catch {
-    return { ok: false, message: 'Deployment actions require the hosted project.X API; plain local Vite does not run /api routes.' }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Deployment requires the project.X API backend.' }
   }
 }
 import { loadSession } from './supabase'
-import { apiUrl } from './apiOrigin'
+import { apiFetch } from './apiOrigin'

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 const read = (path) => fs.readFileSync(path, 'utf8')
 
 test('release version is v3.09 after compact Command acceptance pass', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '3.1.0')
+  assert.equal(JSON.parse(read('package.json')).version, '3.1.1')
 })
 
 test('desktop Supabase sessions use protected persistence, not localStorage', () => {
@@ -52,10 +52,10 @@ test('native provider auth uses the stable production API', () => {
   const connect = read('api/provider-connect.ts')
   assert.match(origin, /VITE_PROJECTX_API_ORIGIN/)
   assert.match(client, /from '\.\/apiOrigin'/)
-  assert.match(origin, /projectx-tau-six\.vercel\.app/)
+  assert.doesNotMatch(origin, /projectx-tau-six\.vercel\.app/) // v3.11: never the paused web UI
   assert.doesNotMatch(origin, /projectx-git-develop-xfactor21s-projects\.vercel\.app/)
-  assert.match(client, /apiUrl\('\/api\/provider-connect'\)/)
-  assert.match(vercel, /apiUrl\('\/api\/vercel-projects'\)/)
+  assert.match(client, /apiFetch\('\/api\/provider-connect'/)
+  assert.match(vercel, /apiFetch\('\/api\/vercel-projects'/)
   assert.match(cors, /Access-Control-Allow-Origin/)
   assert.match(cors, /tauri:\/\/localhost/)
   assert.match(connect, /requestOrigin\(request\)/)
@@ -104,10 +104,10 @@ test('native Vercel deployment API uses production origin and native-safe CORS',
   const deploy = read('src/services/vercelDeploy.ts')
   const github = read('src/services/github.ts')
   const api = read('api/vercel-projects.ts')
-  assert.match(origin, /projectx-tau-six\.vercel\.app/)
+  assert.doesNotMatch(origin, /projectx-tau-six\.vercel\.app/) // v3.11: never the paused web UI
   assert.doesNotMatch(origin, /projectx-git-develop-xfactor21s-projects/)
-  assert.match(deploy, /apiUrl\('\/api\/vercel-deploy'\)/)
-  assert.match(github, /apiUrl\('\/api\/provider-resources\?provider=github'\)/)
+  assert.match(deploy, /apiFetch\('\/api\/vercel-deploy'/)
+  assert.match(github, /apiFetch\('\/api\/provider-resources\?provider=github'/)
   assert.match(api, /applyProviderCors/)
   assert.match(api, /\.\/_auth\.js/)
   assert.match(api, /\.\/_provider-store\.js/)
@@ -149,12 +149,12 @@ test('v3.09 build identity matches app native and artifact metadata', () => {
   const cargo = read('src-tauri/Cargo.toml')
   const windows = read('.github/workflows/windows-desktop.yml')
   const android = read('.github/workflows/android-companion.yml')
-  assert.match(version, /APP_VERSION = '3\.10'/)
-  assert.match(version, /APP_SEMVER = '3\.1\.0'/)
-  assert.match(tauri, /"version": "3\.1\.0"/)
-  assert.match(cargo, /version = "3\.1\.0"/)
-  assert.match(windows, /ProjectX-12\.15-v3\.10-companion-quality/)
-  assert.match(android, /PROJECTX_ANDROID_VERSION: 3\.1\.0/)
+  assert.match(version, /APP_VERSION = '3\.11'/)
+  assert.match(version, /APP_SEMVER = '3\.1\.1'/)
+  assert.match(tauri, /"version": "3\.1\.1"/)
+  assert.match(cargo, /version = "3\.1\.1"/)
+  assert.match(windows, /ProjectX-12\.15-v3\.11-companion-quality/)
+  assert.match(android, /PROJECTX_ANDROID_VERSION: 3\.1\.1/)
 })
 
 

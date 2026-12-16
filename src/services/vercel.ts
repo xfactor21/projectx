@@ -1,4 +1,4 @@
-import { apiUrl } from './apiOrigin'
+import { apiFetch } from './apiOrigin'
 import { loadSession } from './supabase'
 
 export type VercelDeployment = {
@@ -22,8 +22,8 @@ export async function fetchVercelDeployments(): Promise<VercelIntegrationRespons
   const session = loadSession()
   if (!session) return { connected: false, deployments: [], message: 'Sign in to project.X Cloud first, then authorize Vercel separately.' }
   try {
-    const response = await fetch(apiUrl('/api/vercel-projects'), { headers: { Authorization: `Bearer ${session.access_token}` } })
-    const body = await response.json() as VercelIntegrationResponse
+    const response = await apiFetch('/api/vercel-projects', { headers: { Authorization: `Bearer ${session.access_token}` } })
+    const body = await response.json().catch(() => ({ connected: false, deployments: [] })) as VercelIntegrationResponse
     if (!response.ok) {
       return {
         connected: false,

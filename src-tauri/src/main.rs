@@ -650,6 +650,71 @@ fn restore_project_location(
     })
 }
 
+fn validate_folder_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > 120 {
+        return Err("Folder name must be 1-120 characters.".into());
+    }
+    if trimmed == "." || trimmed == ".."
+        || trimmed.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' ) || (c as u32) < 32)
+        || trimmed.ends_with('.') || trimmed.ends_with(' ')
+    {
+        return Err("That name cannot be used as a Windows folder name.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn rename_project_folder(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    path: String,
+    new_name: String,
+) -> Result<ProjectSummary, String> {
+    let root = ensure_authorized(&state, &path)?;
+    let name = validate_folder_name(&new_name)?;
+    let parent = root.parent().ok_or("Project folder has no parent folder.")?;
+    let destination = parent.join(&name);
+    if destination == root {
+        return inspect_inner(&root);
+    }
+    if destination.exists() {
+        return Err(format!("A folder named {name} already exists next to this project."));
+    }
+    move_tree(&root, &destination)?;
+    let canonical = fs::canonicalize(&destination)
+        .map_err(|error| format!("Folder renamed but could not be verified: {error}"))?;
+    replace_authorized_root(&app, &state, &root, &canonical)?;
+    inspect_inner(&canonical)
+}
+
+#[tauri::command]
+fn delete_project_folder(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    path: String,
+) -> Result<(), String> {
+    let root = ensure_authorized(&state, &path)?;
+    // Refuse anything that is not clearly a single project folder: a drive
+    // root, the managed workspace itself, or a shallow system folder.
+    if root.parent().is_none() || root.components().count() < 3 {
+        return Err("Refusing to delete that folder: it does not look like a project folder.".into());
+    }
+    if let Ok(workspace) = managed_workspace_dir(&app) {
+        if fs::canonicalize(&workspace).map(|w| w == root).unwrap_or(false) {
+            return Err("Refusing to delete the project.X managed workspace itself.".into());
+        }
+    }
+    fs::remove_dir_all(&root)
+        .map_err(|error| format!("Unable to delete project folder {}: {error}", root.display()))?;
+    let mut roots = state
+        .authorized_roots
+        .lock()
+        .map_err(|_| "Project permission state is unavailable.".to_string())?;
+    roots.retain(|entry| entry != &root && !entry.starts_with(&root));
+    persist_roots(&app, &roots)
+}
+
 #[tauri::command]
 fn open_in_explorer(path: String, state: State<'_, DesktopState>) -> Result<(), String> {
     Command::new("explorer.exe")
@@ -790,6 +855,8 @@ fn main() {
             list_project_relocations,
             move_project_into_workspace,
             restore_project_location,
+            rename_project_folder,
+            delete_project_folder,
             open_in_explorer,
             open_in_terminal,
             git_status,

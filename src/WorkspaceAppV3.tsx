@@ -5,13 +5,13 @@ import ProjectWorkbook from './ProjectWorkbook'
 import { getDesktopHost, type ProjectFileEntry } from './services/desktop'
 import { APP_VERSION } from './version'
 import { errorMessage } from './services/errors'
-import { deleteProjectAndLocalSource, readLocalSources, readProjects } from './services/projectStorage'
+import { deleteProjectAndLocalSource, readLocalSources, readProjects, updateLocalSourcePath, updateProjectRecord } from './services/projectStorage'
 import { readSettings } from './services/settings'
 import appIcon from './assets/brand/app-icon.png'
 import planetCrest from './assets/brand/planetx-crest-transparent.png'
 import planetWordmark from './assets/brand/planetx-wordmark-transparent.png'
 import { readRunTasks, recordRunTask } from './services/runTasks'
-import { appendCloudActivity, fetchCloudActivity, isSupabaseConfigured, loadSession, type CloudActivity } from './services/supabase'
+import { appendCloudActivity, fetchCloudActivity, isSupabaseConfigured, loadSession, upsertCloudProjects, type CloudActivity } from './services/supabase'
 import { buildHealthFromInspection, deploymentState, healthFor, PROJECT_HEALTH_EVENT, readProjectHealth, writeProjectHealth, type ProjectHealth } from './services/projectHealth'
 import { fetchVercelDeployments } from './services/vercel'
 import { fetchProviderConnection, type ProviderConnectionState, type ProviderId } from './services/providerConnections'
@@ -74,6 +74,12 @@ export default function WorkspaceAppV3(){
   const [sortMode,setSortMode]=useState<'name'|'recent'>('name')
   const [filterMode,setFilterMode]=useState<'all'|'local'|'repo'|'running'>('all')
   const [sortMenuOpen,setSortMenuOpen]=useState(false)
+  const [expandedActivity,setExpandedActivity]=useState<string|null>(null)
+  const [detailDialog,setDetailDialog]=useState<null|'rename'|'delete-archive'>(null)
+  const [renameValue,setRenameValue]=useState('')
+  const [renameFolderToo,setRenameFolderToo]=useState(false)
+  const [deleteFolderToo,setDeleteFolderToo]=useState(false)
+  const [detailBusy,setDetailBusy]=useState(false)
 
   const browseProject=useCallback(async(projectId:string,relativePath='')=>{
     const path=sources.find(item=>item.projectId===projectId)?.path
@@ -207,9 +213,71 @@ export default function WorkspaceAppV3(){
     void openHostedLink(url).catch((error)=>setStatus(errorMessage(error,'Unable to open that link.')))
   }
 
-  function deleteProject(project:Project){
-    if(!window.confirm(`Delete ${project.name} from project.X? Local files will remain on disk.`))return
-    deleteProjectAndLocalSource(project.id);setSelected(null);setStatus(`${project.name} was removed from project.X. Local files were not deleted.`)
+  function syncProjectToCloud(project:Project){
+    if(!cloudState.session)return
+    void upsertCloudProjects([{user_id:cloudState.session.user.id,client_id:project.id,name:project.name,kicker:project.kicker||'',description:project.description||'',status:(project.status as 'Live'|'Building'|'Concept'|'Paused')||'Building',stack:project.stack||[],progress:project.progress||0,favorite:Boolean(project.favorite),archived:Boolean(project.archived),repo_url:project.repoUrl||'',live_url:project.liveUrl||'',cover_url:project.coverUrl&&!project.coverUrl.startsWith('data:')?project.coverUrl:''}],cloudState.session).catch(()=>undefined)
+  }
+  function patchSelected(patch:Partial<Project>,message:string){
+    if(!selected)return
+    const updated=updateProjectRecord<Project>(selected.id,patch as Record<string,unknown>)
+    if(updated){setSelected(updated);syncProjectToCloud(updated)}
+    setStatus(message)
+  }
+  function toggleFavorite(){
+    if(!selected)return
+    patchSelected({favorite:!selected.favorite},selected.favorite?`${selected.name} removed from Favorites.`:`${selected.name} added to Favorites.`)
+  }
+  function archiveProject(){
+    if(!selected)return
+    patchSelected({archived:true},`${selected.name} archived. Its thumbnail and name are kept in Archive — restore it any time.`)
+    setDetailDialog(null);setSelected(null)
+  }
+  function restoreProject(){
+    if(!selected)return
+    patchSelected({archived:false},`${selected.name} restored from Archive.`)
+  }
+  async function confirmDeleteProject(){
+    if(!selected||detailBusy)return
+    const project=selected;const path=sourceMap.get(project.id)?.path
+    setDetailBusy(true)
+    try{
+      if(deleteFolderToo){
+        if(!desktop||!path)throw new Error('No local folder is linked on this PC, so there is no folder to delete.')
+        await desktop.deleteProjectFolder(path)
+      }
+      deleteProjectAndLocalSource(project.id)
+      setDetailDialog(null);setSelected(null)
+      setStatus(deleteFolderToo?`${project.name} and its folder were deleted.`:`${project.name} was removed from project.X. Its folder was left on disk.`)
+    }catch(error){setStatus(errorMessage(error,'Delete failed. Nothing was removed.'))}
+    finally{setDetailBusy(false)}
+  }
+  async function confirmRename(){
+    if(!selected||detailBusy)return
+    const name=renameValue.trim()
+    if(!name){setStatus('Enter a project name first.');return}
+    const project=selected;const path=sourceMap.get(project.id)?.path
+    setDetailBusy(true)
+    try{
+      if(renameFolderToo){
+        if(!desktop||!path)throw new Error('No local folder is linked on this PC, so only the project name can change.')
+        const summary=await desktop.renameProjectFolder(path,name)
+        updateLocalSourcePath(project.id,summary.path)
+      }
+      const updated=updateProjectRecord<Project>(project.id,{name})
+      if(updated){setSelected(updated);syncProjectToCloud(updated)}
+      setDetailDialog(null)
+      setStatus(renameFolderToo?`Renamed project and folder to ${name}.`:`Renamed project to ${name}. Folder name unchanged.`)
+    }catch(error){setStatus(errorMessage(error,'Rename failed.'))}
+    finally{setDetailBusy(false)}
+  }
+  function chooseThumbnail(file:File|undefined){
+    if(!selected||!file)return
+    if(!file.type.startsWith('image/')){setStatus('Choose an image file for the thumbnail.');return}
+    if(file.size>3_000_000){setStatus('That image is over 3 MB. Use a smaller thumbnail.');return}
+    const reader=new FileReader()
+    reader.onload=()=>patchSelected({coverUrl:String(reader.result||'')},`${selected.name} thumbnail updated.`)
+    reader.onerror=()=>setStatus('That image could not be read.')
+    reader.readAsDataURL(file)
   }
 
   const localCount=active.filter((project)=>sourceMap.has(project.id)).length
@@ -230,7 +298,7 @@ export default function WorkspaceAppV3(){
     <main className="workspace v2-workspace"><header className="invisible-utility-header"><h1>{nav==='Projects'?'Your project universe.':nav}</h1><div className="desktop-utility-actions"><label className="search-box"><span>⌕</span><input value={query} onChange={(event)=>setQuery(event.target.value)} placeholder="Search projects…"/></label><button className="add-primary" type="button" onClick={openLauncher}>+ Project</button><button className="planet-store-button planet-store-silhouette" type="button" title="Open planet.X Store" aria-label="Open planet.X Store" onClick={()=>openBrandUrl('https://planet-x.co/store')}><img src={planetCrest} alt=""/></button></div></header>
       {status&&<div className="workspace-status-toast" role="status" aria-live="polite"><span>{status}</span><button type="button" onClick={()=>setStatus('')} aria-label="Dismiss status">×</button></div>}
       
-      {nav==='Activity'?<section className="v2-activity"><div className="section-heading"><div><p className="eyebrow">RECENT STATE</p><h3>Workspace activity</h3></div><span className="result-count">{cloudActivity.length?`${cloudActivity.length} CLOUD EVENTS`:activityState==='loading'?'SYNCING…':activityState==='error'?'LOCAL FALLBACK':'NO CLOUD EVENTS'}</span></div>{cloudActivity.length?cloudActivity.map((activity,index)=>{const project=projects.find((item)=>item.id===activity.project_client_id);return <button type="button" key={activity.id||`${activity.event_type}-${index}`} onClick={()=>project&&setSelected(project)}><b>{String(index+1).padStart(2,'0')}</b><strong>{project?.name||activity.event_type.replaceAll('.',' / ')}</strong><span>{activity.message} · {activity.created_at?new Date(activity.created_at).toLocaleString():'Cloud event'}</span></button>}):active.length?active.map((project,index)=><button type="button" key={project.id} onClick={()=>setSelected(project)}><b>{String(index+1).padStart(2,'0')}</b><strong>{project.name}</strong><span>{sourceLabel(project,sourceMap.get(project.id))} · {project.updated||'Unknown update'}</span></button>):<p>{activityState==='error'?'Cloud activity is temporarily unavailable. No local activity is available either.':'No project activity yet.'}</p>}</section>:<><section className="stats-strip v2-stats compact-count-bar"><div><span>PROJECTS</span><strong>{String(active.length).padStart(2,'0')}</strong></div><div><span>LOCAL</span><strong>{String(localCount).padStart(2,'0')}</strong></div><div><span>REPOS</span><strong>{String(repoCount).padStart(2,'0')}</strong></div><div><span>ONLINE</span><strong>{String(liveCount).padStart(2,'0')}</strong></div></section><section className="compact-project-heading"><div><h2>{nav==='Projects'?'Projects':nav}</h2><span className="result-count">{visible.length} shown</span></div><div className="section-heading-actions"><button className="environment-trigger" type="button" aria-haspopup="dialog" aria-expanded={themePickerOpen} onClick={()=>{setSortMenuOpen(false);window.dispatchEvent(new CustomEvent('projectx:close-utility'));setThemePickerOpen(true)}}>✦ Environments <b>β</b></button><div className="sort-menu-wrap"><button className="sort-filter-trigger" type="button" aria-expanded={sortMenuOpen} onClick={()=>{setThemePickerOpen(false);setSortMenuOpen(!sortMenuOpen)}}>☷ Sort / Filter</button>{sortMenuOpen&&<div className="sort-menu" role="group" aria-label="Project sorting"><button type="button" onClick={()=>{setSortMode('name');setSortMenuOpen(false)}}>Name A–Z {sortMode==='name'?'✓':''}</button><button type="button" onClick={()=>{setSortMode('recent');setSortMenuOpen(false)}}>Recently updated {sortMode==='recent'?'✓':''}</button><p className="sort-menu-label">Filter projects</p>{(['all','local','repo','running'] as const).map(mode=><button type="button" key={mode} aria-pressed={filterMode===mode} onClick={()=>{setFilterMode(mode);setSortMenuOpen(false)}}>{mode==='all'?'All projects':mode==='local'?'On this PC':mode==='repo'?'GitHub repositories':'Running now'} {filterMode===mode?'✓':''}</button>)}</div>}</div></div></section><ThemeProjectRenderer theme={theme} projects={visible} sourceMap={sourceMap} desktopOnline={Boolean(desktop)} sourceLabel={sourceLabel} onOpen={setSelected} onRun={(project)=>void runProject(project)} onDeployment={openDeployment} healthMap={healthMap} onAdd={openLauncher}/></>}
+      {nav==='Activity'?<section className="v2-activity"><div className="section-heading"><div><p className="eyebrow">RECENT STATE</p><h3>Workspace activity</h3></div><span className="result-count">{cloudActivity.length?`${cloudActivity.length} CLOUD EVENTS`:activityState==='loading'?'SYNCING…':activityState==='error'?'LOCAL FALLBACK':'NO CLOUD EVENTS'}</span></div><div className="activity-cards">{cloudActivity.length?cloudActivity.map((activity,index)=>{const project=projects.find((item)=>item.id===activity.project_client_id);const key=activity.id||`${activity.event_type}-${index}`;const expanded=expandedActivity===key||(expandedActivity===null&&index===0);return <article key={key} className={`activity-card ${expanded?'expanded':'collapsed'}`}><button type="button" className="activity-card-head" aria-expanded={expanded} onClick={()=>setExpandedActivity(expanded?'':key)}><b>{String(index+1).padStart(2,'0')}</b><span><strong>{project?.name||activity.event_type.replaceAll('.',' / ')}</strong><small>{activity.created_at?new Date(activity.created_at).toLocaleString():'Cloud event'}</small></span><i aria-hidden="true">{expanded?'▾':'▸'}</i></button>{expanded&&<div className="activity-card-detail"><p>{activity.message}</p><small>{activity.event_type}</small>{project&&<button type="button" onClick={()=>setSelected(project)}>Open project</button>}</div>}</article>}):active.length?active.map((project,index)=>{const expanded=expandedActivity===project.id||(expandedActivity===null&&index===0);return <article key={project.id} className={`activity-card ${expanded?'expanded':'collapsed'}`}><button type="button" className="activity-card-head" aria-expanded={expanded} onClick={()=>setExpandedActivity(expanded?'':project.id)}><b>{String(index+1).padStart(2,'0')}</b><span><strong>{project.name}</strong><small>{project.updated||'Unknown update'}</small></span><i aria-hidden="true">{expanded?'▾':'▸'}</i></button>{expanded&&<div className="activity-card-detail"><p>{sourceLabel(project,sourceMap.get(project.id))} · {project.description||'No description yet.'}</p><button type="button" onClick={()=>setSelected(project)}>Open project</button></div>}</article>}):<p>{activityState==='error'?'Cloud activity is temporarily unavailable. No local activity is available either.':'No project activity yet.'}</p>}</div></section>:<><section className="stats-strip v2-stats compact-count-bar"><div><span>PROJECTS</span><strong>{String(active.length).padStart(2,'0')}</strong></div><div><span>LOCAL</span><strong>{String(localCount).padStart(2,'0')}</strong></div><div><span>REPOS</span><strong>{String(repoCount).padStart(2,'0')}</strong></div><div><span>ONLINE</span><strong>{String(liveCount).padStart(2,'0')}</strong></div></section><section className="compact-project-heading"><div><h2>{nav==='Projects'?'Projects':nav}</h2><span className="result-count">{visible.length} shown</span></div><div className="section-heading-actions"><button className="environment-trigger" type="button" aria-haspopup="dialog" aria-expanded={themePickerOpen} onClick={()=>{setSortMenuOpen(false);window.dispatchEvent(new CustomEvent('projectx:close-utility'));setThemePickerOpen(true)}}>✦ Environments <b>β</b></button><div className="sort-menu-wrap"><button className="sort-filter-trigger" type="button" aria-expanded={sortMenuOpen} onClick={()=>{setThemePickerOpen(false);setSortMenuOpen(!sortMenuOpen)}}>☷ Sort / Filter</button>{sortMenuOpen&&<div className="sort-menu" role="group" aria-label="Project sorting"><button type="button" onClick={()=>{setSortMode('name');setSortMenuOpen(false)}}>Name A–Z {sortMode==='name'?'✓':''}</button><button type="button" onClick={()=>{setSortMode('recent');setSortMenuOpen(false)}}>Recently updated {sortMode==='recent'?'✓':''}</button><p className="sort-menu-label">Filter projects</p>{(['all','local','repo','running'] as const).map(mode=><button type="button" key={mode} aria-pressed={filterMode===mode} onClick={()=>{setFilterMode(mode);setSortMenuOpen(false)}}>{mode==='all'?'All projects':mode==='local'?'On this PC':mode==='repo'?'GitHub repositories':'Running now'} {filterMode===mode?'✓':''}</button>)}</div>}</div></div></section><ThemeProjectRenderer theme={theme} projects={visible} sourceMap={sourceMap} desktopOnline={Boolean(desktop)} sourceLabel={sourceLabel} onOpen={setSelected} onRun={(project)=>void runProject(project)} onDeployment={openDeployment} healthMap={healthMap} onAdd={openLauncher}/></>}
     </main>
 
     <ThemeSwitcher items={themes} value={theme} open={themePickerOpen} onClose={()=>setThemePickerOpen(false)} onChange={(next)=>changeTheme(next as ThemeMode)} />
@@ -241,6 +309,43 @@ export default function WorkspaceAppV3(){
     </section></div>})()}
 
 
-    {selected&&<div className="v2-detail-backdrop" onMouseDown={()=>setSelected(null)}><aside className="v2-detail" onMouseDown={(event)=>event.stopPropagation()}><button className="v2-detail-close" type="button" onClick={()=>setSelected(null)}>×</button><small>{sourceLabel(selected,sourceMap.get(selected.id))}</small><h2>{selected.name}</h2><p>{selected.description||'No description yet.'}</p><div className="v2-detail-facts"><span>Build <b>{healthFor(selected.id,healthMap).build.state}</b></span><span>Vercel <b>{healthFor(selected.id,healthMap).deployment.state}</b></span><span>Git <b>{sourceMap.get(selected.id)?.hasGit?'Detected':selected.repoUrl?'Remote':'None'}</b></span></div><p className="v2-health-detail">{healthFor(selected.id,healthMap).build.detail}</p>{sourceMap.get(selected.id)?.path?<code>{sourceMap.get(selected.id)?.path}</code>:selected.repoUrl&&<p className="v2-remote-note">This project currently exists only as a remote record. Import/download a local copy before project.X can run its development server.</p>}<div className="v2-detail-actions"><button type="button" disabled={!desktop||!sourceMap.get(selected.id)?.path} onClick={()=>sourceMap.get(selected.id)?.path&&desktop?.openInExplorer(sourceMap.get(selected.id)!.path!)}>Explorer</button><button type="button" disabled={!desktop||!sourceMap.get(selected.id)?.path} onClick={()=>sourceMap.get(selected.id)?.path&&desktop?.openInTerminal(sourceMap.get(selected.id)!.path!)}>Terminal</button><button type="button" disabled={!desktop||!sourceMap.get(selected.id)?.path} onClick={()=>void runProject(selected)}>Run project</button><button type="button" onClick={()=>openDeployment(selected)}>Vercel</button><button className="danger" type="button" onClick={()=>deleteProject(selected)}>Delete record</button></div></aside></div>}
+    {selected&&<div className="v2-detail-backdrop" onMouseDown={()=>{setSelected(null);setDetailDialog(null)}}><aside className="v2-detail" onMouseDown={(event)=>event.stopPropagation()}>
+      <button className="v2-detail-close" type="button" onClick={()=>{setSelected(null);setDetailDialog(null)}}>×</button>
+      {selected.coverUrl&&<img className="v2-detail-thumb" src={selected.coverUrl} alt=""/>}
+      <small>{sourceLabel(selected,sourceMap.get(selected.id))}{selected.archived?' · ARCHIVED':''}{selected.favorite?' · FAVORITE':''}</small>
+      <div className="v2-detail-title"><h2>{selected.name}</h2>
+        <button type="button" className="detail-icon-button" title="Rename project" aria-label={`Rename ${selected.name}`} onClick={()=>{setRenameValue(selected.name);setRenameFolderToo(false);setDetailDialog('rename')}}>✎</button>
+        <label className="detail-icon-button" title="Set thumbnail image" aria-label={`Set thumbnail for ${selected.name}`}>▦<input type="file" accept="image/*" hidden onChange={(event)=>{chooseThumbnail(event.target.files?.[0]);event.target.value=''}}/></label>
+        <button type="button" className={`detail-icon-button favorite-toggle ${selected.favorite?'active':''}`} aria-pressed={Boolean(selected.favorite)} title={selected.favorite?'Remove from Favorites':'Add to Favorites'} onClick={toggleFavorite}>{selected.favorite?'★':'☆'}</button>
+      </div>
+      <p>{selected.description||'No description yet.'}</p>
+      <div className="v2-detail-facts"><span>Build <b>{healthFor(selected.id,healthMap).build.state}</b></span><span>Vercel <b>{healthFor(selected.id,healthMap).deployment.state}</b></span><span>Git <b>{sourceMap.get(selected.id)?.hasGit?'Detected':selected.repoUrl?'Remote':'None'}</b></span></div>
+      <p className="v2-health-detail">{healthFor(selected.id,healthMap).build.detail}</p>
+      {sourceMap.get(selected.id)?.path?<code>{sourceMap.get(selected.id)?.path}</code>:selected.repoUrl&&<p className="v2-remote-note">This project currently exists only as a remote record. Import/download a local copy before project.X can run its development server.</p>}
+      <div className="v2-detail-actions">
+        <button type="button" onClick={toggleFavorite}>{selected.favorite?'★ Favorited':'☆ Add to Favorites'}</button>
+        <button type="button" disabled={!desktop||!sourceMap.get(selected.id)?.path} onClick={()=>sourceMap.get(selected.id)?.path&&desktop?.openInExplorer(sourceMap.get(selected.id)!.path!)}>Explorer</button>
+        <button type="button" disabled={!desktop||!sourceMap.get(selected.id)?.path} onClick={()=>sourceMap.get(selected.id)?.path&&desktop?.openInTerminal(sourceMap.get(selected.id)!.path!)}>Terminal</button>
+        <button type="button" disabled={!desktop||!sourceMap.get(selected.id)?.path} onClick={()=>void runProject(selected)}>Run project</button>
+        <button type="button" onClick={()=>openDeployment(selected)}>Vercel</button>
+        {selected.archived?<button type="button" onClick={restoreProject}>Restore from Archive</button>:<button type="button" onClick={()=>{setDeleteFolderToo(false);setDetailDialog('delete-archive')}}>Archive / Delete…</button>}
+        {selected.archived&&<button className="danger" type="button" onClick={()=>{setDeleteFolderToo(false);setDetailDialog('delete-archive')}}>Delete…</button>}
+      </div>
+      {detailDialog==='rename'&&<div className="detail-dialog" role="dialog" aria-modal="true" aria-label={`Rename ${selected.name}`}>
+        <h3>Rename project</h3>
+        <label><span>New name</span><input value={renameValue} onChange={(event)=>setRenameValue(event.target.value)} onKeyDown={(event)=>event.key==='Enter'&&void confirmRename()} autoFocus/></label>
+        <label className="detail-check"><input type="radio" name="rename-scope" checked={!renameFolderToo} onChange={()=>setRenameFolderToo(false)}/><span><b>Project only</b><small>Change the name in project.X. The folder on disk keeps its current name.</small></span></label>
+        <label className="detail-check"><input type="radio" name="rename-scope" checked={renameFolderToo} disabled={!desktop||!sourceMap.get(selected.id)?.path} onChange={()=>setRenameFolderToo(true)}/><span><b>Project + folder</b><small>{sourceMap.get(selected.id)?.path?`Also rename the folder ${sourceMap.get(selected.id)?.path} on disk.`:'No local folder is linked on this PC, so the folder cannot be renamed.'}</small></span></label>
+        <div className="detail-dialog-actions"><button type="button" disabled={detailBusy} onClick={()=>setDetailDialog(null)}>Cancel</button><button className="primary" type="button" disabled={detailBusy||!renameValue.trim()} onClick={()=>void confirmRename()}>{detailBusy?'Renaming…':'Rename'}</button></div>
+      </div>}
+      {detailDialog==='delete-archive'&&<div className="detail-dialog" role="dialog" aria-modal="true" aria-label={`Archive or delete ${selected.name}`}>
+        <h3>Archive or delete {selected.name}?</h3>
+        <div className="detail-choice"><b>Archive</b><p>Hides the project from Projects and Favorites. Its thumbnail and name are kept in Archive, the folder is untouched, and you can restore it any time.</p>{!selected.archived&&<button type="button" disabled={detailBusy} onClick={archiveProject}>Archive project</button>}</div>
+        <div className="detail-choice danger-choice"><b>Delete</b><p>Removes the project from project.X permanently. {sourceMap.get(selected.id)?.path?'Tick the box below to also delete its folder from this PC — that cannot be undone. Without the tick, the folder stays on disk.':'No local folder is linked on this PC, so only the record is removed.'}</p>
+        {sourceMap.get(selected.id)?.path&&<label className="detail-check"><input type="checkbox" checked={deleteFolderToo} disabled={!desktop} onChange={(event)=>setDeleteFolderToo(event.target.checked)}/><span><b>Also delete the folder</b><small>{sourceMap.get(selected.id)?.path} — permanently deletes every file in this workspace folder.</small></span></label>}
+        <button className="danger" type="button" disabled={detailBusy} onClick={()=>void confirmDeleteProject()}>{detailBusy?'Deleting…':deleteFolderToo?'Delete project + folder':'Delete project record'}</button></div>
+        <div className="detail-dialog-actions"><button type="button" disabled={detailBusy} onClick={()=>setDetailDialog(null)}>Cancel</button></div>
+      </div>}
+    </aside></div>}
   </div>
 }
