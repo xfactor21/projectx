@@ -4,7 +4,9 @@ project.X is a standalone Windows project manager built with Tauri, React, TypeS
 
 This README describes only functionality that exists in the current codebase.
 
-Current stabilization build: **v3.01** (`3.0.1`), with Windows and Android artifacts named `projectX_v3.01_six-phase-stabilization_Oct-27`.
+Current stabilization build: **v3.11** (`3.1.1`), with Windows and Android artifacts named `ProjectX-12.15-v3.11-companion-quality`.
+
+v3.11 requires the API as its own non-paused deployment (the web UI stays paused): see `docs/api-deployment-v311.md`. Native builds take the API origin from `VITE_PROJECTX_API_ORIGIN` at build time and fail honestly without it.
 
 ## Requirements
 

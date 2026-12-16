@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PROJECTX_BUILD_NAME: projectX_v3.02_companion-product-pass_Oct-27
+  PROJECTX_BUILD_NAME: ProjectX-12.15-v3.11-companion-quality
 
 jobs:
   windows-installer:
@@ -44,6 +44,8 @@ jobs:
         run: npm test
 
       - name: Build frontend for Tauri test context
+        env:
+          VITE_PROJECTX_API_ORIGIN: ${{ vars.PROJECTX_API_ORIGIN }}
         run: npm run build
 
       - name: Native tests
@@ -56,15 +58,20 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_PROJECTX_API_ORIGIN: ${{ vars.PROJECTX_API_ORIGIN }}
         run: |
           if (-not $env:VITE_SUPABASE_URL -or -not $env:VITE_SUPABASE_PUBLISHABLE_KEY) {
             throw 'Production packaging requires VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY repository secrets.'
+          }
+          if (-not $env:VITE_PROJECTX_API_ORIGIN) {
+            throw 'Production packaging requires the PROJECTX_API_ORIGIN repository variable (separate non-paused API deployment, docs/api-deployment-v311.md).'
           }
 
       - name: Build Windows installer
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_PROJECTX_API_ORIGIN: ${{ vars.PROJECTX_API_ORIGIN }}
         run: npm run desktop:build
 
       - name: Apply project.X build filename

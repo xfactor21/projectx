@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchCloudProjects, getFreshSession, isSupabaseConfigured, loadSession, signInWithPassword, signOut } from './services/supabase'
+import { completeOAuthFromUrl, fetchCloudProjects, getFreshSession, isSupabaseConfigured, loadSession, signInWithOAuth, signInWithPassword, signOut, type OAuthIdentityProvider } from './services/supabase'
+import { connectProvider, fetchProviderConnection, type ProviderConnectionState } from './services/providerConnections'
+import { fetchVercelDeployments, type VercelDeployment } from './services/vercel'
+import { deployGitHubProject } from './services/vercelDeploy'
 import { listCompanionDevices, listRemoteActions, queueRemoteAction, registerCompanionDevice, updateRemoteAction } from './services/companion'
-import { uploadCompanionZip } from './services/companionPackages'
+import { uploadCompanionZip, type CompanionUploadProgress } from './services/companionPackages'
 import { APP_VERSION } from './version'
 import type { CloudProject, SupabaseSession } from './services/supabase'
 import type { CompanionDevice, RemoteAction } from './services/companion'
@@ -47,8 +50,13 @@ function companionPlatform() {
   return navigator.userAgent.includes('Mobile') ? 'mobile-web' : 'web'
 }
 
-function safeOpen(url?: string | null) {
+async function safeOpen(url?: string | null) {
   if (!url || !/^https?:\/\//i.test(url)) return
+  const capacitor = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { Browser?: { open(options: { url: string }): Promise<void> } } } }).Capacitor
+  if (capacitor?.isNativePlatform?.() && capacitor.Plugins?.Browser) {
+    await capacitor.Plugins.Browser.open({ url })
+    return
+  }
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
@@ -110,13 +118,22 @@ export default function CompanionApp() {
   const [packageMode, setPackageMode] = useState<PackageMode>('create')
   const [packageTarget, setPackageTarget] = useState('')
   const [packageFile, setPackageFile] = useState<File | null>(null)
+  const [uploadProgress, setUploadProgress] = useState<CompanionUploadProgress | null>(null)
   const [installDeps, setInstallDeps] = useState(true)
   const [configured, setConfigured] = useState(isSupabaseConfigured)
   const [launchProject, setLaunchProject] = useState<CloudProject | null>(null)
   const [mobilePreview, setMobilePreview] = useState<{ name: string; url: string; revision: number } | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
   const [onboardingOpen, setOnboardingOpen] = useState(() => localStorage.getItem(ONBOARDING_KEY) !== 'done')
+  const [returnLink, setReturnLink] = useState('')
+  const [oauthPending, setOauthPending] = useState(false)
+  const [vercelState, setVercelState] = useState<ProviderConnectionState | null>(null)
+  const [githubState, setGithubState] = useState<ProviderConnectionState | null>(null)
+  const [deployments, setDeployments] = useState<VercelDeployment[]>([])
+  const [providerBusy, setProviderBusy] = useState(false)
+  const [expandedActivity, setExpandedActivity] = useState<string | null>(null)
   const refreshLock = useRef(false)
+  const providersChecked = useRef(false)
 
   async function refresh(current = session, quiet = false) {
     if (!current || refreshLock.current) return
@@ -124,6 +141,7 @@ export default function CompanionApp() {
     if (!quiet) setRefreshing(true)
     try {
       let connectionMessage = ''
+      let companionError = ''
       const activeSession = await getFreshSession(current)
       if (!activeSession) throw new Error('Sign in again to reconnect Companion.')
       if (activeSession.access_token !== current.access_token) setSession(activeSession)
@@ -148,7 +166,8 @@ export default function CompanionApp() {
           if (url) {
             const name = cloud.find((project) => project.client_id === pendingMobile.project_client_id)?.name || 'Project preview'
             setMobilePreview({ name, url, revision: Date.now() })
-            setMessage(`${name} is running from your Windows host.`)
+            setMessage(`${name} is running from your Windows host. Opening ${url} …`)
+            void safeOpen(url).catch(() => undefined)
           } else setMessage('The Windows host completed the launch but did not return a mobile-safe URL.')
         } else if (pendingMobile?.status === 'failed') {
           localStorage.removeItem(PENDING_MOBILE_LAUNCH_KEY)
@@ -162,9 +181,10 @@ export default function CompanionApp() {
           ? `${selectedHost.name} is online with ${selectedHost.capabilities?.filter((item) => item.startsWith('project:')).length || 0} local projects.`
           : selectedHost ? `${selectedHost.name} has not checked in recently.` : 'No Windows host has checked in yet.'
       } catch (error) {
-        if (!quiet) setMessage(error instanceof Error ? error.message : 'Companion services are unavailable.')
+        companionError = error instanceof Error ? error.message : 'Companion services are unavailable.'
       }
-      if (!quiet) setMessage(`${cloud.length} projects synced. ${connectionMessage}`)
+      if (companionError) setMessage(`${cloud.length} projects synced. Companion connection issue: ${companionError}`)
+      else if (!quiet) setMessage(`${cloud.length} projects synced. ${connectionMessage}`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to load companion data.')
     } finally {
@@ -172,6 +192,14 @@ export default function CompanionApp() {
       if (!quiet) setRefreshing(false)
     }
   }
+
+  const hasActiveActions = actions.some((action) => ['pending', 'approved', 'running'].includes(action.status || ''))
+
+  useEffect(() => {
+    const sessionChanged = () => { const next = loadSession(); if (next) { setSession(next); setOauthPending(false) } }
+    window.addEventListener('projectx:supabase-session-changed', sessionChanged)
+    return () => window.removeEventListener('projectx:supabase-session-changed', sessionChanged)
+  }, [])
 
   useEffect(() => {
     const changed = () => setConfigured(isSupabaseConfigured())
@@ -182,9 +210,17 @@ export default function CompanionApp() {
   useEffect(() => {
     if (!session) return
     const initial = window.setTimeout(() => void refresh(session), 0)
-    const timer = window.setInterval(() => void refresh(session, true), REFRESH_MS)
-    return () => { window.clearTimeout(initial); window.clearInterval(timer) }
-  }, [session])
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void refresh(session, true)
+    }
+    const timer = window.setInterval(refreshVisible, hasActiveActions ? 4_000 : REFRESH_MS)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [session, hasActiveActions])
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 5000)
@@ -204,6 +240,64 @@ export default function CompanionApp() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function oauthLogin(provider: OAuthIdentityProvider) {
+    setBusy(true)
+    try { setMessage(await signInWithOAuth(provider)); setOauthPending(true) }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'OAuth sign-in could not start.') }
+    finally { setBusy(false) }
+  }
+
+  async function finishOAuthFromLink() {
+    if (!returnLink.trim()) return setMessage('Paste the full return link from the browser page first.')
+    setBusy(true)
+    try {
+      const next = await completeOAuthFromUrl(returnLink)
+      setSession(next); setReturnLink(''); setOauthPending(false)
+      setMessage(`Signed in as ${next.user.email || 'project.X user'}.`)
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'That return link could not finish sign-in.') }
+    finally { setBusy(false) }
+  }
+
+  async function refreshProviders() {
+    setProviderBusy(true)
+    try {
+      const [vercel, github, deps] = await Promise.all([
+        fetchProviderConnection('vercel', true),
+        fetchProviderConnection('github', true),
+        fetchVercelDeployments(),
+      ])
+      setVercelState(vercel); setGithubState(github); setDeployments(deps.deployments)
+      if (!vercel.connected && vercel.message) setMessage(vercel.message)
+    } finally { setProviderBusy(false) }
+  }
+
+  async function authorizeProvider(provider: 'github' | 'vercel') {
+    setProviderBusy(true)
+    try {
+      setMessage(await connectProvider(provider))
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000))
+        const state = await fetchProviderConnection(provider, true)
+        if (provider === 'vercel') setVercelState(state); else setGithubState(state)
+        if (state.connected) { setMessage(`${provider === 'vercel' ? 'Vercel' : 'GitHub'} connected. ${state.resourceCount} accessible ${provider === 'vercel' ? 'projects' : 'repositories'}.`); break }
+      }
+      await refreshProviders()
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Authorization could not start.') }
+    finally { setProviderBusy(false) }
+  }
+
+  async function deployToVercel(project: CloudProject) {
+    if (!project.repo_url) return setMessage(`${project.name} has no GitHub repository linked, so Vercel cannot deploy it from here. Send a ZIP to your PC first, or link a repo.`)
+    if (!window.confirm(`Deploy ${project.name} to Vercel preview from ${project.repo_url}?`)) return
+    setProviderBusy(true)
+    try {
+      const result = await deployGitHubProject({ projectName: project.name, repoUrl: project.repo_url, target: 'preview' })
+      setMessage(result.ok ? `Vercel deployment queued${result.url ? `: ${result.url}` : ''}` : result.message || 'Vercel deployment failed.')
+      if (result.ok && result.url) void safeOpen(result.url).catch(() => undefined)
+      await refreshProviders()
+    } finally { setProviderBusy(false) }
   }
 
   async function logout() {
@@ -231,7 +325,7 @@ export default function CompanionApp() {
       const action = rows[0]
       if (!action?.id) throw new Error('The remote action was not created.')
       await updateRemoteAction(action.id, 'approved')
-      setMessage(`${project.name}: action sent to ${windowsDevice.name}.`)
+      setMessage(`${project.name}: action queued for ${windowsDevice.name}. Waiting for the Windows host to confirm completion.`)
       setTab('actions')
       await refresh(session, true)
     } catch (error) {
@@ -274,7 +368,7 @@ export default function CompanionApp() {
       const next = rows[0]
       if (!next?.id) throw new Error('The retry action could not be created.')
       await updateRemoteAction(next.id, 'approved')
-      setMessage(`${actionLabel(action)} queued again.`)
+      setMessage(`${actionLabel(action)} queued again. Waiting for the Windows host to confirm completion.`)
       setActionFilter('active')
       await refresh(session, true)
     } catch (error) {
@@ -288,14 +382,15 @@ export default function CompanionApp() {
     const target = packageMode === 'update' ? projects.find((project) => project.client_id === packageTarget) : null
     if (packageMode === 'update' && !target) return setMessage('Choose the existing project to update.')
     setBusy(true)
+    setUploadProgress(null)
     setMessage(`Uploading ${packageFile.name} securely…`)
     try {
-      const uploaded = await uploadCompanionZip(packageFile)
+      const uploaded = await uploadCompanionZip(packageFile, setUploadProgress)
       const rows = await queueRemoteAction({
         project_client_id: target?.client_id || null,
         target_device_id: windowsDevice.device_id,
         action_type: packageMode === 'create' ? 'package.create_project' : 'package.update_project',
-        payload: { storagePath: uploaded.storagePath, fileName: uploaded.fileName, bytes: uploaded.bytes, installDeps },
+        payload: { storagePath: uploaded.storagePath, fileName: uploaded.fileName, bytes: uploaded.bytes, sha256: uploaded.sha256, installDeps },
         requested_by_device_id: deviceId(),
       })
       const action = rows[0]
@@ -303,8 +398,9 @@ export default function CompanionApp() {
       setLastPackageActionId(action.id)
       await updateRemoteAction(action.id, 'approved')
       const offline = !isFresh(windowsDevice)
-      setMessage(offline ? `${packageFile.name} queued. ${windowsDevice.name} will receive it when it comes online.` : `${packageFile.name} sent to ${windowsDevice.name}.`)
+      setMessage(offline ? `${packageFile.name} uploaded and queued. ${windowsDevice.name} will process it when online.` : `${packageFile.name} uploaded and queued for ${windowsDevice.name}. Waiting for Windows to confirm import.`)
       setPackageFile(null)
+      setUploadProgress(null)
       setPackageTarget('')
       setPackageOpen(false)
       setTab('actions')
@@ -334,7 +430,7 @@ export default function CompanionApp() {
       await updateRemoteAction(action.id, 'approved')
       if (destination === 'mobile') localStorage.setItem(PENDING_MOBILE_LAUNCH_KEY, action.id)
       setLaunchProject(null)
-      setMessage(destination === 'mobile' ? `Starting ${project.name} on the PC. The preview will open here when its LAN address is ready.` : `Starting ${project.name} in project.X Preview on the PC.`)
+      setMessage(destination === 'mobile' ? `Launch request queued for ${project.name}. The preview will open here after Windows confirms the server and LAN address.` : `Launch request queued for ${project.name}. Waiting for Windows to start the project.X Preview.`)
       setTab('actions')
       await refresh(session, true)
     } catch (error) {
@@ -349,9 +445,10 @@ export default function CompanionApp() {
     if (projectFilter === 'pc') return onPc
     if (projectFilter === 'cloud') return !onPc
     return true
-  }), [projects, query, projectFilter, windowsDevice, clock])
+  }), [projects, query, projectFilter, windowsDevice])
 
   const hostOnline = useMemo(() => { void clock; return isFresh(windowsDevice) }, [windowsDevice, clock])
+  useEffect(() => { if (tab === 'settings' && session && !providersChecked.current) { providersChecked.current = true; void refreshProviders() } }, [tab, session])
   const availableCount = visible.filter((project) => projectIsOnDevice(project, windowsDevice)).length
   const pendingActions = actions.filter((action) => ['pending', 'approved', 'running'].includes(action.status || ''))
   const activity = actions.filter((action) => ['succeeded', 'failed', 'canceled'].includes(action.status || '')).slice(0, 40)
@@ -375,6 +472,14 @@ export default function CompanionApp() {
         <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
         <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void login()} /></label>
         <button type="button" disabled={busy || !configured} onClick={() => void login()}>{busy ? 'Connecting…' : configured ? 'Connect companion' : 'Cloud service unavailable'}</button>
+        <div className="companion-oauth-actions">
+          <button type="button" disabled={busy || !configured} onClick={() => void oauthLogin('google')}>Continue with Google</button>
+          <button type="button" disabled={busy || !configured} onClick={() => void oauthLogin('github')}>Continue with GitHub</button>
+        </div>
+        {oauthPending && <div className="companion-return-link">
+          <label>Return link from the browser<input type="text" autoComplete="off" placeholder="projectx://auth#access_token=…" value={returnLink} onChange={(event) => setReturnLink(event.target.value)} /></label>
+          <button type="button" disabled={busy} onClick={() => void finishOAuthFromLink()}>Finish sign-in</button>
+        </div>}
         <small className="companion-auth-message" aria-live="polite">{message}</small>
       </section>
     </div>
@@ -459,7 +564,7 @@ export default function CompanionApp() {
           <div><small>LAST ZIP HANDOFF</small><strong>{actionLabel(packageAction)}</strong><span>{packageAction.status === 'succeeded' ? 'Windows import complete.' : packageAction.status === 'failed' ? String(packageAction.result?.error || 'Windows import failed.') : packageAction.status === 'running' ? String(packageAction.result?.stage || 'Windows is processing the package.') : 'Upload complete. Waiting for the Windows host.'}</span></div>
           <b>{(packageAction.status || 'pending').toUpperCase()}</b>
         </section>}
-        <div className="companion-action-list">{visibleActions.length ? visibleActions.slice(0, 50).map((action) => <article key={action.id || `${action.action_type}-${action.created_at}`}>
+        <div className="companion-action-list">{visibleActions.length ? visibleActions.slice(0, 50).map((action) => { const actionProject=projects.find((project)=>project.client_id===action.project_client_id); return <article key={action.id || `${action.action_type}-${action.created_at}`}>
           <div><span className={`companion-action-state ${action.status || 'pending'}`}>{action.status || 'pending'}</span><small>{relativeTime(action.updated_at || action.created_at)}</small></div>
           <strong>{actionLabel(action)}</strong>
           <p>{action.project_client_id ? projects.find((project) => project.client_id === action.project_client_id)?.name || action.project_client_id : 'Workspace action'}</p>
@@ -469,18 +574,34 @@ export default function CompanionApp() {
           <div className="companion-action-controls">
             {['pending','approved'].includes(action.status || '') && <button type="button" disabled={busy} onClick={() => void cancelAction(action)}>Cancel</button>}
             {action.status === 'failed' && <button type="button" disabled={busy || !hostOnline} onClick={() => void retryAction(action)}>Retry</button>}
-            {action.status === 'succeeded' && usableMobileUrl(action.result?.mobileUrl) && <button className="companion-open-result" type="button" onClick={() => setMobilePreview({ name: projects.find((project) => project.client_id === action.project_client_id)?.name || 'Project preview', url: usableMobileUrl(action.result?.mobileUrl)!, revision: Date.now() })}>Open mobile preview</button>}
+            {action.status === 'succeeded' && usableMobileUrl(action.result?.mobileUrl) && <><a className="companion-result-url" href={usableMobileUrl(action.result?.mobileUrl)!} onClick={(event) => { event.preventDefault(); void safeOpen(usableMobileUrl(action.result?.mobileUrl)!) }}>{usableMobileUrl(action.result?.mobileUrl)}</a><button className="companion-open-result" type="button" onClick={() => void safeOpen(usableMobileUrl(action.result?.mobileUrl)!)}>Open in browser</button></>}
+            {action.status === 'succeeded' && actionProject && ['project.launch','project.restart'].includes(action.action_type) && <button type="button" disabled={busy || !hostOnline} onClick={() => void requestAction(actionProject, 'project.restart', { destination: action.result?.destination || 'pc' }, `Restart ${actionProject.name} on the Windows host?`)}>Restart</button>}
+            {action.status === 'succeeded' && actionProject && ['project.launch','project.restart'].includes(action.action_type) && <button className="danger" type="button" disabled={busy || !hostOnline} onClick={() => void requestAction(actionProject, 'project.stop', {}, `Stop the project.X-owned process for ${actionProject.name}?`)}>Stop</button>}
           </div>
-        </article>) : <div className="companion-empty compact"><span>QUEUE CLEAR</span><h2>{actionFilter === 'failed' ? 'No failed actions.' : actionFilter === 'active' ? 'No active actions.' : 'No remote actions yet.'}</h2></div>}</div>
+        </article>}) : <div className="companion-empty compact"><span>QUEUE CLEAR</span><h2>{actionFilter === 'failed' ? 'No failed actions.' : actionFilter === 'active' ? 'No active actions.' : 'No remote actions yet.'}</h2></div>}</div>
       </section>}
 
       {tab === 'activity' && <section className="companion-list-page">
         <div className="companion-page-heading"><div><small>RECENT RESULTS</small><h1>Activity</h1></div><button type="button" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? '…' : '↻'}</button></div>
         <p className="companion-page-copy">Completed operations from your connected project.X devices.</p>
-        <div className="companion-timeline">{activity.length ? activity.map((action) => <article key={action.id || `${action.action_type}-${action.created_at}`}>
-          <i className={action.status || 'succeeded'} />
-          <div><strong>{actionLabel(action)}</strong><span>{action.status} · {relativeTime(action.updated_at || action.created_at)}</span></div>
-        </article>) : <div className="companion-empty compact"><span>QUIET</span><h2>No completed activity yet.</h2></div>}</div>
+        <div className="companion-timeline companion-activity-cards">{activity.length ? activity.map((action, index) => {
+          const key = action.id || `${action.action_type}-${action.created_at}`
+          const expanded = expandedActivity === key || (expandedActivity === null && index === 0)
+          const projectName = projects.find((project) => project.client_id === action.project_client_id)?.name
+          const url = usableMobileUrl(action.result?.mobileUrl)
+          return <article key={key} className={expanded ? 'expanded' : 'collapsed'}>
+          <button type="button" className="companion-activity-head" aria-expanded={expanded} onClick={() => setExpandedActivity(expanded ? '' : key)}>
+            <i className={action.status || 'succeeded'} />
+            <span><strong>{actionLabel(action)}</strong><small>{action.status} · {relativeTime(action.updated_at || action.created_at)}{projectName ? ` · ${projectName}` : ''}</small></span>
+            <b aria-hidden="true">{expanded ? '▾' : '▸'}</b>
+          </button>
+          {expanded && <div className="companion-activity-detail">
+            <span>{action.created_at ? new Date(action.created_at).toLocaleString() : ''}</span>
+            {Boolean(action.result?.output) && <code>{String(action.result?.output).slice(0, 600)}</code>}
+            {action.status === 'failed' && <code>{String((action.result as { error?: unknown } | null)?.error || 'Action failed on the Windows host.')}</code>}
+            {url && <a href={url} onClick={(event) => { event.preventDefault(); void safeOpen(url) }}>{url}</a>}
+          </div>}
+        </article>}) : <div className="companion-empty compact"><span>QUIET</span><h2>No completed activity yet.</h2></div>}</div>
       </section>}
 
       {tab === 'settings' && <section className="companion-list-page companion-settings-page">
@@ -498,6 +619,33 @@ export default function CompanionApp() {
           <div className="companion-model-row"><span>Windows host</span><b className={hostOnline ? 'online' : 'offline'}>{hostOnline ? 'ONLINE' : 'OFFLINE'}</b></div>
           <div className="companion-model-row"><span>This Companion</span><b className="online">{companionPlatform().toUpperCase()}</b></div>
           <p>Cloud keeps project records in sync. Windows performs local filesystem, Git, build and ZIP-import work. This Companion requests and monitors those actions.</p>
+        </section>
+        <section className="companion-setting-card companion-provider-card">
+          <small>VERCEL + GITHUB</small>
+          <div className="companion-model-row"><span>Vercel</span><b className={vercelState?.connected ? 'online' : 'offline'}>{vercelState ? (vercelState.connected ? `CONNECTED · ${vercelState.resourceCount} PROJECTS` : vercelState.status.toUpperCase()) : 'NOT CHECKED'}</b></div>
+          <div className="companion-model-row"><span>GitHub</span><b className={githubState?.connected ? 'online' : 'offline'}>{githubState ? (githubState.connected ? `CONNECTED · ${githubState.resourceCount} REPOS` : githubState.status.toUpperCase()) : 'NOT CHECKED'}</b></div>
+          {(vercelState?.message || githubState?.message) && <p>{vercelState?.connected ? githubState?.message : vercelState?.message}</p>}
+          <div className="companion-settings-actions">
+            <button type="button" disabled={providerBusy} onClick={() => void refreshProviders()}>{providerBusy ? 'Checking…' : 'Check connections'}</button>
+            <button type="button" disabled={providerBusy} onClick={() => void authorizeProvider('vercel')}>{vercelState?.connected ? 'Re-authorize Vercel' : 'Authorize Vercel'}</button>
+            <button type="button" disabled={providerBusy} onClick={() => void authorizeProvider('github')}>{githubState?.connected ? 'Re-authorize GitHub' : 'Authorize GitHub'}</button>
+            <button type="button" onClick={openPackage}>Send project ZIP</button>
+          </div>
+          <p>ZIPs go to your Windows host for import; Vercel deploys from a linked GitHub repo. Authorizing opens your browser — project.X watches for completion.</p>
+          {deployments.length > 0 && <div className="companion-deployment-list">{deployments.slice(0, 8).map((deployment) => <button key={deployment.id} type="button" onClick={() => void safeOpen(deployment.url)}><span><strong>{deployment.name}</strong><small>{deployment.state} · {deployment.url}</small></span><b>↗</b></button>)}</div>}
+          {vercelState?.connected && projects.filter((project) => !project.archived).slice(0, 12).map((project) => <div className="companion-model-row" key={project.client_id}><span>{project.name}</span><button type="button" disabled={providerBusy || !project.repo_url} title={project.repo_url ? 'Deploy preview to Vercel' : 'Link a GitHub repo to deploy'} onClick={() => void deployToVercel(project)}>Deploy preview</button></div>)}
+        </section>
+        <section className="companion-setting-card">
+          <small>SWITCH ACCOUNT</small>
+          <div className="companion-oauth-actions">
+            <button type="button" disabled={busy} onClick={() => void oauthLogin('google')}>Continue with Google</button>
+            <button type="button" disabled={busy} onClick={() => void oauthLogin('github')}>Continue with GitHub</button>
+          </div>
+          {oauthPending && <div className="companion-return-link">
+            <label>Return link from the browser<input type="text" autoComplete="off" placeholder="projectx://auth#access_token=…" value={returnLink} onChange={(event) => setReturnLink(event.target.value)} /></label>
+            <button type="button" disabled={busy} onClick={() => void finishOAuthFromLink()}>Finish sign-in</button>
+          </div>}
+          <p aria-live="polite">{message}</p>
         </section>
         <section className="companion-setting-card">
           <small>PACKAGE HANDOFF</small><label className="companion-settings-toggle"><span><b>Install dependencies on PC</b><small>Default for project ZIP handoff</small></span><input type="checkbox" checked={installDeps} onChange={(event) => setInstallDeps(event.target.checked)}/></label>
@@ -539,6 +687,7 @@ export default function CompanionApp() {
             <div><dt>Windows host</dt><dd>{windowsDevice?.name || 'Not registered'} · {hostOnline ? 'online' : 'will queue offline'}</dd></div>
             <div><dt>Dependencies</dt><dd>{installDeps ? 'Install after import' : 'Do not install'}</dd></div>
           </dl>
+          {busy && uploadProgress && <div className="companion-upload-progress" role="status" aria-live="polite"><div><span>{uploadProgress.stage === 'hashing' ? 'Creating integrity checksum' : uploadProgress.stage === 'verifying' ? 'Upload complete' : `Uploading · attempt ${uploadProgress.attempt}`}</span><b>{uploadProgress.percent}%</b></div><progress max="100" value={uploadProgress.percent}/><small>{uploadProgress.stage === 'uploading' ? `${(uploadProgress.loaded/1024/1024).toFixed(1)} of ${(uploadProgress.total/1024/1024).toFixed(1)} MB` : 'The Windows host will verify this SHA-256 checksum before import.'}</small></div>}
           <div className="companion-package-review-actions"><button type="button" disabled={busy} onClick={() => setPackageStep('setup')}>Back</button><button className="companion-package-send" type="button" disabled={busy || !packageReady} onClick={() => void sendPackage()}>{busy ? 'Uploading securely…' : 'Upload + send to Windows'}</button></div>
         </>}
       </section>
@@ -553,8 +702,8 @@ export default function CompanionApp() {
     </div>}
     {onboardingOpen && <CompanionOnboarding onClose={closeOnboarding}/>} 
     {mobilePreview && <div className="companion-mobile-preview">
-      <header><div><small>LIVE FROM PC</small><strong>{mobilePreview.name}</strong><span>{mobilePreview.url}</span></div><nav><button type="button" aria-label="Reload preview" onClick={() => setMobilePreview((current) => current ? { ...current, revision: Date.now() } : current)}>↻</button><button type="button" aria-label="Close preview" onClick={() => setMobilePreview(null)}>×</button></nav></header>
-      <iframe key={mobilePreview.revision} src={mobilePreview.url} title={`${mobilePreview.name} mobile preview`} allow="clipboard-read; clipboard-write; fullscreen"/>
+      <header><div><small>VERIFIED LAN PREVIEW</small><strong>{mobilePreview.name}</strong><span>{mobilePreview.url}</span></div><nav><button type="button" aria-label="Close preview" onClick={() => setMobilePreview(null)}>×</button></nav></header>
+      <section className="companion-preview-launch"><div className="preview-orbit" aria-hidden="true"><i/><b>↗</b></div><small>RUNNING FROM YOUR PC</small><h2>Open the live project on this phone.</h2><p>project.X verified that the development server is listening on your PC's local network. The device browser is used so Android does not block the HTTP development stream inside an embedded secure frame.</p><button type="button" onClick={() => void safeOpen(mobilePreview.url)}>Open live preview</button><a className="companion-preview-url" href={mobilePreview.url} onClick={(event) => { event.preventDefault(); void safeOpen(mobilePreview.url) }}>{mobilePreview.url}</a><span>Keep both devices on the same Wi-Fi. If Windows asks, allow Node on Private networks.</span></section>
     </div>}
   </main>
 }

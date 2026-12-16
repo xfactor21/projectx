@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PROJECTX_BUILD_NAME: projectX_v3.02_companion-product-pass_Oct-27
-  PROJECTX_ANDROID_VERSION: 3.0.2
-  PROJECTX_ANDROID_VERSION_CODE_BASE: 302000
+  PROJECTX_BUILD_NAME: ProjectX-12.15-v3.11-companion-quality
+  PROJECTX_ANDROID_VERSION: 3.1.1
+  PROJECTX_ANDROID_VERSION_CODE_BASE: 311000
   CAPACITOR_VERSION: 8.5.1
   CAPACITOR_ASSETS_VERSION: 3.0.5
 
@@ -77,7 +77,7 @@ jobs:
         run: npm ci
 
       - name: Install pinned Capacitor build tools
-        run: npm install --no-save "@capacitor/core@${CAPACITOR_VERSION}" "@capacitor/cli@${CAPACITOR_VERSION}" "@capacitor/android@${CAPACITOR_VERSION}" "@capacitor/assets@${CAPACITOR_ASSETS_VERSION}"
+        run: npm install --no-save "@capacitor/core@${CAPACITOR_VERSION}" "@capacitor/cli@${CAPACITOR_VERSION}" "@capacitor/android@${CAPACITOR_VERSION}" "@capacitor/browser@8.0.0" "@capacitor/app@8.0.0" "@capacitor/assets@${CAPACITOR_ASSETS_VERSION}"
 
       - name: Regression tests
         run: npm test
@@ -87,14 +87,17 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_PROJECTX_API_ORIGIN: ${{ vars.PROJECTX_API_ORIGIN }}
         run: |
           test -n "$VITE_SUPABASE_URL" || { echo 'Missing VITE_SUPABASE_URL repository secret.'; exit 1; }
           test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" || { echo 'Missing VITE_SUPABASE_PUBLISHABLE_KEY repository secret.'; exit 1; }
+          test -n "$VITE_PROJECTX_API_ORIGIN" || { echo 'Missing PROJECTX_API_ORIGIN repository variable (separate non-paused API deployment, docs/api-deployment-v311.md).'; exit 1; }
 
       - name: Build Companion web bundle
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_PROJECTX_API_ORIGIN: ${{ vars.PROJECTX_API_ORIGIN }}
         run: npm run build
 
       - name: Create Android shell
@@ -105,6 +108,29 @@ jobs:
 
       - name: Sync Companion bundle
         run: npx cap sync android
+
+      - name: Register projectx://auth deep link
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib
+          manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          text = manifest.read_text()
+          if 'projectx' not in text:
+              intent = '''            <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="projectx" android:host="auth" />
+                      </intent-filter>
+          '''
+              marker = '</activity>'
+              assert marker in text
+              text = text.replace(marker, intent + '        ' + marker, 1)
+              manifest.write_text(text)
+          print('deep link registered' if 'android:scheme="projectx"' in manifest.read_text() else 'FAILED')
+          PYEOF
+          grep -A5 'android:scheme="projectx"' android/app/src/main/AndroidManifest.xml
 
       - name: Set Android app version
         shell: bash

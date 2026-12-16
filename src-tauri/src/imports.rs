@@ -3,9 +3,8 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{Mutex, OnceLock},
-    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, State};
@@ -30,17 +29,6 @@ pub(crate) struct ProjectInitializationResult {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ProjectRunResult {
-    pub ok: bool,
-    pub output: String,
-    pub pid: Option<u32>,
-    pub script: String,
-    pub package_manager: String,
-    pub url: Option<String>,
-    pub log_path: String,
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,31 +163,7 @@ fn install_dependencies(root: &Path, manager: &str) -> Result<ExecResult, String
     }
 }
 
-fn run_command(root: &Path, manager: &str, script: &str) -> Result<Command, String> {
-    ensure_manager_available(manager)?;
-    let mut command = Command::new(manager_command(manager));
-    command.current_dir(root).args(["run", script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    Ok(command)
-}
 
-fn open_external_url(url: &str) -> Result<(), String> {
-    let mut command = Command::new("explorer.exe");
-    command.arg(url);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    command
-        .spawn()
-        .map_err(|error| format!("Project started but browser could not be opened: {error}"))?;
-    Ok(())
-}
 
 const MAX_ZIP_COMPRESSED_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_ZIP_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
@@ -604,129 +568,6 @@ pub(crate) fn create_vite_project(
     })
 }
 
-#[tauri::command]
-pub(crate) fn run_dev_project(
-    path: String,
-    script: String,
-    state: State<'_, DesktopState>,
-) -> Result<ProjectRunResult, String> {
-    let root = ensure_authorized(&state, &path)?;
-    let summary = inspect_inner(&root)?;
-    if !summary.scripts.iter().any(|candidate| candidate == &script) {
-        return Err(format!(
-            "Script '{script}' is not declared by this project."
-        ));
-    }
-    let manager = detect_package_manager(&root)
-        .map(|value| value.0)
-        .unwrap_or("npm");
-    let log_dir = std::env::temp_dir().join("projectx-runs");
-    fs::create_dir_all(&log_dir)
-        .map_err(|error| format!("Unable to create run log directory: {error}"))?;
-    let log_path = log_dir.join(format!(
-        "{}-{}-{}.log",
-        safe_folder_name(&summary.name),
-        script,
-        stamp()
-    ));
-    let stdout = fs::File::create(&log_path)
-        .map_err(|error| format!("Unable to create run log: {error}"))?;
-    let stderr = stdout
-        .try_clone()
-        .map_err(|error| format!("Unable to prepare run log: {error}"))?;
-    let mut command = run_command(&root, manager, &script)?;
-    command
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("Unable to start {manager} run {script}: {error}"))?;
-    let pid = child.id();
-    running_pids()
-        .lock()
-        .map_err(|_| "Run process registry is unavailable.".to_string())?
-        .insert(pid);
-    let mut url = None;
-    let mut latest_log = String::new();
-    let mut exited = false;
-    for _ in 0..240 {
-        thread::sleep(Duration::from_millis(250));
-        latest_log = fs::read_to_string(&log_path).unwrap_or_default();
-        if let Some(found) = crate::local_dev_url::extract(&latest_log) {
-            if crate::local_dev_url::is_listening(&found) {
-                url = Some(found);
-                break;
-            }
-        }
-        if child
-            .try_wait()
-            .map_err(|error| format!("Unable to inspect running project: {error}"))?
-            .is_some()
-        {
-            running_pids()
-                .lock()
-                .map_err(|_| "Run process registry is unavailable.".to_string())?
-                .remove(&pid);
-            exited = true;
-            break;
-        }
-    }
-    if let Some(ref local_url) = url {
-        let _ = open_external_url(local_url);
-    }
-    let last_lines = latest_log
-        .lines()
-        .rev()
-        .take(8)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n");
-    if exited && url.is_none() {
-        return Err(format!(
-            "The dev server exited before exposing a local URL.\n{}\nLog: {}",
-            if last_lines.is_empty() {
-                "No console output was produced."
-            } else {
-                &last_lines
-            },
-            log_path.display()
-        ));
-    }
-    if url.is_none() {
-        let _ = Command::new("taskkill.exe")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        running_pids()
-            .lock()
-            .map_err(|_| "Run process registry is unavailable.".to_string())?
-            .remove(&pid);
-        return Err(format!(
-            "The dev server did not expose a working local URL within 60 seconds and was stopped.\n{}\nLog: {}",
-            if last_lines.is_empty() {
-                "No console output was produced."
-            } else {
-                &last_lines
-            },
-            log_path.display()
-        ));
-    }
-    Ok(ProjectRunResult {
-        ok: true,
-        output: format!(
-            "Started {manager} run {script} at {}",
-            url.as_deref().unwrap_or_default()
-        ),
-        pid: Some(pid),
-        script,
-        package_manager: manager.to_string(),
-        url,
-        log_path: log_path.to_string_lossy().into_owned(),
-    })
-}
 
 #[tauri::command]
 pub(crate) fn stop_dev_project(pid: u32) -> Result<ExecResult, String> {

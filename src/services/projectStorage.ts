@@ -12,7 +12,7 @@ function isRecord(value: unknown): value is JsonRecord {
 
 export function isProjectRecord(value: unknown): value is JsonRecord & { id: string; name: string } {
   if (!isRecord(value) || typeof value.id !== 'string' || !value.id.trim() || typeof value.name !== 'string' || !value.name.trim()) return false
-  const stringFields = ['kicker', 'description', 'status', 'accent', 'updated', 'repoUrl', 'liveUrl', 'coverUrl', 'notes', 'artworkSource']
+  const stringFields = ['kicker', 'description', 'detectedVersion', 'descriptionSource', 'status', 'accent', 'updated', 'repoUrl', 'liveUrl', 'coverUrl', 'notes', 'artworkSource']
   if (stringFields.some((field) => value[field] !== undefined && typeof value[field] !== 'string')) return false
   if (['favorite', 'archived'].some((field) => value[field] !== undefined && typeof value[field] !== 'boolean')) return false
   if (value.stack !== undefined && (!Array.isArray(value.stack) || value.stack.some((item) => typeof item !== 'string'))) return false
@@ -74,4 +74,28 @@ export function deleteProjectAndLocalSource(projectId: string): void {
       .then(() => window.dispatchEvent(new CustomEvent('projectx:activity-changed')))
       .catch(() => undefined)
   }
+}
+
+/** Patch one project record in place and notify listeners. Returns the updated record. */
+export function updateProjectRecord<T extends JsonRecord & { id: string; name: string }>(
+  projectId: string,
+  patch: Record<string, unknown>,
+): T | null {
+  const projects = readProjects()
+  const index = projects.findIndex((project) => project.id === projectId)
+  if (index < 0) return null
+  const next = { ...projects[index], ...patch }
+  if (!isProjectRecord(next)) throw new Error('That project update was invalid and was not saved.')
+  projects[index] = next
+  localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects))
+  window.dispatchEvent(new CustomEvent('projectx:projects-changed'))
+  return next as T
+}
+
+/** Point a project's local source at a renamed folder. */
+export function updateLocalSourcePath(projectId: string, path: string): void {
+  const sources = readLocalSources().map((source) =>
+    source.projectId === projectId ? { ...source, path } : source)
+  localStorage.setItem(LOCAL_SOURCES_KEY, JSON.stringify(sources))
+  window.dispatchEvent(new CustomEvent('projectx:projects-changed'))
 }

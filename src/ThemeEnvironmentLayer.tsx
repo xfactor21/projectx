@@ -5,11 +5,11 @@ type ThemeMode = 'Grid' | 'Storefront' | 'Vending' | 'Comic' | '3D' | 'XFactor' 
 function normalizeTheme(value: string | null): ThemeMode {
   if (value === 'Neon') return 'XFactor'
   if (value === 'Orbit') return 'PlanetX'
-  return (value || 'Grid') as ThemeMode
+  return value && ['Grid', 'Storefront', 'Vending', 'Comic', '3D', 'XFactor', 'PlanetX'].includes(value) ? value as ThemeMode : 'Grid'
 }
 
 function readTheme(): ThemeMode {
-  return normalizeTheme(localStorage.getItem('projectx.view.v1'))
+  try { return normalizeTheme(localStorage.getItem('projectx.view.v1')) } catch { return 'Grid' }
 }
 
 export default function ThemeEnvironmentLayer() {
