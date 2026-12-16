@@ -5,9 +5,9 @@ import { readFileSync } from 'node:fs'
 const read = (path) => readFileSync(path, 'utf8')
 
 test('every environment uses the shared visual hierarchy and project actions', () => {
-  const renderer = read('src/ThemeProjectRenderer.tsx')
-  assert.match(renderer, /function WorldHeader/)
-  assert.match(renderer, /function ProjectActions/)
+  const renderer = read('src/ThemeProjectRendererV307.tsx')
+  assert.match(renderer, /function Title/)
+  assert.match(renderer, /function Actions/)
   assert.match(renderer, /theme-world storefront-street/)
   assert.match(renderer, /theme-world vending-machine/)
   assert.match(renderer, /theme-world comic-book/)
@@ -18,11 +18,11 @@ test('every environment uses the shared visual hierarchy and project actions', (
 })
 
 test('the reconstructed themes have distinct authored compositions', () => {
-  const renderer = read('src/ThemeProjectRenderer.tsx')
+  const renderer = read('src/ThemeProjectRendererV307.tsx')
   const styles = read('src/experienceV306.css')
   assert.match(renderer, /comic-spread/)
   assert.match(renderer, /storefront-atmosphere/)
-  assert.match(renderer, /ORBITAL NETWORK · NOMINAL/)
+  assert.match(renderer, /function PlanetX/)
   assert.match(styles, /Storefront — authored street/)
   assert.match(styles, /Vending — one coherent machine/)
   assert.match(styles, /Comic — actual panel composition/)

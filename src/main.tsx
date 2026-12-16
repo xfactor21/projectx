@@ -18,7 +18,7 @@ import EmbeddedPreview from './EmbeddedPreview.tsx'
 import ConnectionCenter from './ConnectionCenter.tsx'
 import { installTauriDesktopBridge } from './services/tauriDesktop'
 import { applySettings } from './services/settings'
-import { bootstrapSecureSession } from './services/supabase'
+import { bootstrapSecureSession, completeOAuthRedirect } from './services/supabase'
 import { startPlanetXAnalytics } from './services/planetxAnalytics'
 import './viewModes.css'
 import './immersiveThemes.css'
@@ -80,6 +80,8 @@ async function start() {
 
   // Restore the protected desktop cloud session before React reads auth state.
   await bootstrapSecureSession()
+  // Complete a Google/GitHub identity sign-in returning from Supabase Auth.
+  await completeOAuthRedirect().catch((error) => console.error('OAuth sign-in did not complete.', error))
 
   window.addEventListener('projectx:open-add-project', () => {
     window.dispatchEvent(new CustomEvent('projectx:open-utility', { detail: { category: 'projects' } }))

@@ -19,6 +19,7 @@ export type GitHubRepo = {
 }
 
 import { loadSession } from './supabase'
+import { apiUrl } from './apiOrigin'
 
 export const GITHUB_DISCOVERY_EVENT = 'projectx:github-discovery'
 
@@ -77,7 +78,7 @@ async function requestConnectedRepos(owner: string): Promise<GitHubRepo[] | null
   const session = loadSession()
   if (!session) return null
   try {
-    const response = await fetch('/api/provider-resources?provider=github', { headers: { Authorization: `Bearer ${session.access_token}` } })
+    const response = await fetch(apiUrl('/api/provider-resources?provider=github'), { headers: { Authorization: `Bearer ${session.access_token}` } })
     const body = await response.json() as { resources?: GitHubRepo[] }
     if (!response.ok || !Array.isArray(body.resources)) return null
     const normalized = owner.trim().toLowerCase()

@@ -1,4 +1,4 @@
-import { getDesktopHost } from './desktop'
+import { apiUrl } from './apiOrigin'
 import { loadSession } from './supabase'
 import { openHostedLink } from './externalLinks'
 
@@ -13,20 +13,6 @@ export type ProviderConnectionState = {
   resourceCount: number
   message: string
   checkedAt: string
-}
-
-// Native project.X builds use the stable production API surface for provider
-// authorization. Preview aliases do not necessarily carry the production OAuth
-// and cloud-auth environment, so they must never be the desktop default.
-const HOSTED_API_ORIGIN = (import.meta.env.VITE_PROJECTX_API_ORIGIN || 'https://projectx-tau-six.vercel.app').replace(/\/$/, '')
-
-function isNativeShell() {
-  if (getDesktopHost()) return true
-  return Boolean((window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.())
-}
-
-function apiUrl(path: string) {
-  return isNativeShell() ? `${HOSTED_API_ORIGIN}${path}` : path
 }
 
 function providerName(provider: ProviderId) {

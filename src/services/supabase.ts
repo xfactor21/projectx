@@ -1,4 +1,5 @@
 import { getDesktopHost } from './desktop'
+import { apiUrl } from './apiOrigin'
 const BUILD_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 const BUILD_SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || ''
 const CONFIG_KEY = 'projectx.supabase.config.v1'
@@ -216,6 +217,87 @@ export async function signInWithPassword(email: string, password: string): Promi
   await saveSessionVerified(session)
   return session
 }
+export type OAuthIdentityProvider = 'google' | 'github'
+
+// Identity sign-in (who you are to project.X Cloud) via Supabase Auth.
+// GitHub sign-in flows through: Supabase returns a GitHub provider_token,
+// which we hand to the project.X API to validate and store encrypted as the
+// in-app GitHub connection, so one GitHub sign-in covers both identity and
+// GitHub API access. Google is identity-only. Vercel authorization remains
+// a separate ConnectionCenter step. Email/password remains available.
+export function oauthRedirectUrl(): string {
+  // Return to the surface that started the flow: hosted web origin,
+  // tauri://localhost on Windows, https://localhost in the Android shell.
+  // Each origin must be allowlisted in Supabase Auth redirect URLs.
+  return `${window.location.origin}/?auth=oauth`
+}
+
+export function buildOAuthAuthorizeUrl(provider: OAuthIdentityProvider, redirectTo: string = oauthRedirectUrl()): string {
+  if (!isSupabaseConfigured()) throw new Error('project.X Cloud is unavailable in this build, so Google/GitHub sign-in cannot start.')
+  const params = new URLSearchParams({ provider, redirect_to: redirectTo })
+  // GitHub: request API scopes at sign-in so the returned provider_token can
+  // power in-app GitHub features (repo list incl. private) without a second
+  // authorization. Google needs no extra scopes (identity only).
+  if (provider === 'github') params.set('scopes', 'read:user user:email repo')
+  return `${getSupabaseUrl()}/auth/v1/authorize?${params}`
+}
+
+export function signInWithOAuth(provider: OAuthIdentityProvider): string {
+  const url = buildOAuthAuthorizeUrl(provider)
+  // Navigate the current surface (browser tab, Tauri webview, or Companion
+  // webview) so the Supabase session returns to this same app instance.
+  window.location.assign(url)
+  return `Redirecting to ${provider === 'google' ? 'Google' : 'GitHub'} sign-in…`
+}
+
+export async function completeOAuthRedirect(): Promise<SupabaseSession | null> {
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const cleanUrl = () => window.history.replaceState(null, '', `${window.location.pathname}${window.location.search.replace(/[?&]auth=oauth/, '')}`)
+  const error = hash.get('error_description') || hash.get('error')
+  if (error) {
+    cleanUrl()
+    throw new Error(`OAuth sign-in failed: ${error}. Email sign-in is still available.`)
+  }
+  const accessToken = hash.get('access_token')
+  if (!accessToken) return null
+  const user = await request<SupabaseUser>('/auth/v1/user', { method: 'GET' }, accessToken)
+  const expiresIn = Number(hash.get('expires_in') || 3600)
+  const session = parseSession({
+    access_token: accessToken,
+    refresh_token: hash.get('refresh_token') || undefined,
+    expires_in: expiresIn,
+    expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+    token_type: hash.get('token_type') || 'bearer',
+    user,
+  })
+  if (!session) throw new Error('OAuth sign-in returned an invalid session. Try again or use email sign-in.')
+  await saveSessionVerified(session)
+  cleanUrl()
+  // GitHub flow-through: capture the provider token Supabase returned and
+  // hand it to the API for validation + encrypted storage. Never persist it
+  // client-side. Failure is non-fatal: identity sign-in already succeeded
+  // and GitHub can still be authorized separately in ConnectionCenter.
+  const providerToken = hash.get('provider_token')
+  if (providerToken) {
+    try {
+      const response = await fetch(apiUrl('/api/provider-token'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'github', providerToken }),
+      })
+      const body = await response.json().catch(() => ({})) as { connected?: boolean; message?: string }
+      window.dispatchEvent(new CustomEvent('projectx:github-flow-through', {
+        detail: { connected: Boolean(response.ok && body.connected), message: body.message || '' },
+      }))
+    } catch {
+      window.dispatchEvent(new CustomEvent('projectx:github-flow-through', {
+        detail: { connected: false, message: 'GitHub API connection could not be stored; authorize GitHub in ConnectionCenter.' },
+      }))
+    }
+  }
+  return session
+}
+
 export async function refreshSession(session = loadSession()): Promise<SupabaseSession | null> {
   if (!session?.refresh_token) return session
   const result = await request<unknown>('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: session.refresh_token }) })
