@@ -43,7 +43,9 @@ test('ZIP imports approve only esbuild and clean failed staging folders', () => 
 
 test('Windows LAN preview enumerates private addresses without an external route', () => {
   const preview = read('src-tauri/src/dev_preview.rs')
-  const windows = preview.split('#[cfg(not(windows))]')[0]
+  const windowsStart = preview.indexOf('#[cfg(windows)]\\nfn local_ipv4_candidates')
+  const windowsEnd = preview.indexOf('#[cfg(not(windows))]\\nfn local_ipv4_candidates')
+  const windows = preview.slice(windowsStart, windowsEnd)
   assert.match(windows, /Get-NetIPConfiguration/)
   assert.match(windows, /HardwareInterface/)
   assert.doesNotMatch(windows, /8\.8\.8\.8/)
