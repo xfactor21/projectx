@@ -116,7 +116,7 @@ fn detect_project_root(extracted: &Path) -> PathBuf {
 
 fn detect_package_manager(root: &Path) -> Option<(&'static str, &'static str)> {
     if root.join("pnpm-lock.yaml").exists() {
-        return Some(("pnpm", "pnpm install"));
+        return Some(("pnpm", "pnpm install --allow-build=esbuild"));
     }
     if root.join("yarn.lock").exists() {
         return Some(("yarn", "yarn install"));
@@ -148,10 +148,19 @@ fn ensure_manager_available(manager: &str) -> Result<(), String> {
     }
 }
 
+fn install_arguments(manager: &str) -> Vec<&'static str> {
+    if manager == "pnpm" {
+        // Trust only esbuild's native binary setup; leave other dependency scripts blocked.
+        vec!["install", "--allow-build=esbuild"]
+    } else {
+        vec!["install"]
+    }
+}
+
 fn install_dependencies(root: &Path, manager: &str) -> Result<ExecResult, String> {
     ensure_manager_available(manager)?;
     let mut command = Command::new(manager_command(manager));
-    command.current_dir(root).arg("install");
+    command.current_dir(root).args(install_arguments(manager));
     let result = command_output_with_timeout(&mut command, Duration::from_secs(300))?;
     if result.ok {
         Ok(result)
@@ -301,41 +310,46 @@ pub(crate) fn initialize_zip_project(
 ) -> Result<ProjectInitializationResult, String> {
     let zip = validated_zip(&zip_path)?;
     let workspace = managed_workspace_dir(&app)?;
-    let stem = zip
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("imported-project");
-    let destination = unique_destination(&workspace, stem);
-    if let Err(error) = expand_zip(&zip, &destination) {
-        let _ = fs::remove_dir_all(&destination);
-        return Err(error);
+    let stem = zip.file_stem().and_then(|value| value.to_str()).unwrap_or("imported-project");
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos()).unwrap_or_else(|_| stamp() as u128);
+    let staging = workspace.join(format!(".projectx-import-staging-{nonce}"));
+    let mut finalized_destination: Option<PathBuf> = None;
+    let result = (|| {
+        expand_zip(&zip, &staging)?;
+        let detected_root = detect_project_root(&staging);
+        let root = if detected_root != staging { detected_root } else { staging.clone() };
+        let package = detect_package_manager(&root);
+        let (package_manager, install_command) = package
+            .map(|(manager, command)| (Some(manager.to_string()), Some(command.to_string())))
+            .unwrap_or((None, None));
+        let install_result = if install {
+            match package_manager.as_deref() {
+                Some(manager) => Some(install_dependencies(&root, manager)?),
+                None => None,
+            }
+        } else { None };
+
+        // Publish only after extraction and any requested dependency install succeed.
+        let destination = unique_destination(&workspace, stem);
+        fs::rename(&staging, &destination)
+            .map_err(|error| format!("Unable to finalize imported project folder: {error}"))?;
+        finalized_destination = Some(destination.clone());
+        let relative_root = root.strip_prefix(&staging)
+            .map_err(|error| format!("Unable to resolve imported project root: {error}"))?;
+        let final_root = if relative_root.as_os_str().is_empty() { destination } else { destination.join(relative_root) };
+        let summary = inspect_inner(&final_root)?;
+        authorize_root(&app, &state, &final_root)?;
+        Ok(ProjectInitializationResult {
+            summary, package_manager, install_command, install: install_result,
+            source: zip.to_string_lossy().into_owned(),
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        if let Some(destination) = finalized_destination { let _ = fs::remove_dir_all(destination); }
     }
-    let detected_root = detect_project_root(&destination);
-    let root = if detected_root != destination {
-        detected_root
-    } else {
-        destination.clone()
-    };
-    authorize_root(&app, &state, &root)?;
-    let package = detect_package_manager(&root);
-    let (package_manager, install_command) = package
-        .map(|(manager, command)| (Some(manager.to_string()), Some(command.to_string())))
-        .unwrap_or((None, None));
-    let install_result = if install {
-        match package_manager.as_deref() {
-            Some(manager) => Some(install_dependencies(&root, manager)?),
-            None => None,
-        }
-    } else {
-        None
-    };
-    Ok(ProjectInitializationResult {
-        summary: inspect_inner(&root)?,
-        package_manager,
-        install_command,
-        install: install_result,
-        source: zip.to_string_lossy().into_owned(),
-    })
+    result
 }
 
 #[tauri::command]
@@ -584,4 +598,16 @@ pub(crate) fn stop_dev_project(pid: u32) -> Result<ExecResult, String> {
     let mut command = Command::new("taskkill.exe");
     command.args(["/PID", &pid.to_string(), "/T", "/F"]);
     command_output(&mut command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pnpm_import_allows_only_esbuild_install_scripts() {
+        assert_eq!(install_arguments("pnpm"), vec!["install", "--allow-build=esbuild"]);
+        assert_eq!(install_arguments("npm"), vec!["install"]);
+        assert_eq!(install_arguments("yarn"), vec!["install"]);
+        assert_eq!(install_arguments("bun"), vec!["install"]);
+    }
 }
