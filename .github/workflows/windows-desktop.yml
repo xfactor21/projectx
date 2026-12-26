@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PROJECTX_BUILD_NAME: ProjectX-12.15-v3.11-companion-quality
+  PROJECTX_BUILD_NAME: ProjectX-12.26-v3.12-companion-reliability
 
 jobs:
   windows-installer:
