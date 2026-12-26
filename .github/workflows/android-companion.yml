@@ -1,4 +1,5 @@
 name: project.X Companion Android
+# v3.12 internal acceptance build: stable signing is intentionally scoped to this branch.
 
 on:
   workflow_dispatch:
