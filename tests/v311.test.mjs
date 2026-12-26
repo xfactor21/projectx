@@ -4,15 +4,15 @@ import fs from 'node:fs'
 
 const read = (path) => fs.readFileSync(path, 'utf8')
 
-test('v3.11 version identity matches across desktop, companion and workflows', () => {
-  assert.match(read('src/version.ts'), /APP_VERSION = '3\.11'/)
-  assert.match(read('src/version.ts'), /APP_SEMVER = '3\.1\.1'/)
-  assert.equal(JSON.parse(read('package.json')).version, '3.1.1')
-  assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, '3.1.1')
-  assert.match(read('src-tauri/Cargo.toml'), /version = "3\.1\.1"/)
-  assert.match(read('.github/workflows/windows-desktop.yml'), /v3\.11/)
-  assert.match(read('.github/workflows/android-companion.yml'), /v3\.11/)
-  assert.match(read('.github/workflows/android-companion.yml'), /PROJECTX_ANDROID_VERSION: 3\.1\.1/)
+test('v3.12 version identity matches across desktop, companion and workflows', () => {
+  assert.match(read('src/version.ts'), /APP_VERSION = '3\.12'/)
+  assert.match(read('src/version.ts'), /APP_SEMVER = '3\.1\.2'/)
+  assert.equal(JSON.parse(read('package.json')).version, '3.1.2')
+  assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, '3.1.2')
+  assert.match(read('src-tauri/Cargo.toml'), /version = "3\.1\.2"/)
+  assert.match(read('.github/workflows/windows-desktop.yml'), /v3\.12/)
+  assert.match(read('.github/workflows/android-companion.yml'), /v3\.12/)
+  assert.match(read('.github/workflows/android-companion.yml'), /PROJECTX_ANDROID_VERSION: 3\.1\.2/)
 })
 
 test('API origin is build-configured, never the paused web UI, with clear errors', () => {
