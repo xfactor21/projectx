@@ -273,7 +273,7 @@ export default function CompanionDesktopWorker() {
         const authorizedDeviceIds = new Set(devices.map((device) => device.device_id))
         const actions = await claimPendingActions(id)
         for (const action of actions) {
-          if (action.status !== 'approved') continue
+          if (action.status !== 'running') continue
           if (!action.requested_by_device_id || !authorizedDeviceIds.has(action.requested_by_device_id)) {
             if (action.id) await updateRemoteAction(action.id, 'failed', { error: 'The requesting device is not registered to this project.X account.' })
             continue
