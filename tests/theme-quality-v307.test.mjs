@@ -37,7 +37,7 @@ test('settings is a readable control center and mobile preview verifies LAN bind
   const companion = read('src/CompanionApp.tsx')
   assert.match(settings, /settings-choice-grid/)
   assert.match(settings, /Environment audio/)
-  assert.match(rust, /did not accept connections on its LAN address/)
+  assert.match(rust, /Get-NetIPConfiguration/)\n  assert.match(rust, /No active private IPv4 address/)\n  assert.match(rust, /lan_urls_for_candidates/)
   assert.match(rust, /is_reachable/)
   assert.match(companion, /Open live preview/)
   assert.match(companion, /Capacitor.*Plugins.*Browser/s)
