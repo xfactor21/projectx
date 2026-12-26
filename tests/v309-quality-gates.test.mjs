@@ -16,7 +16,7 @@ const designLayer = read('src/experienceV309.css')
 test('Windows host claims approved actions atomically for its registered device', () => {
   assert.match(service, /projectx_claim_remote_actions/)
   assert.match(service, /projectx_approve_remote_action/)
-  assert.doesNotMatch(service, /status=eq\\.approved/)
+  assert.doesNotMatch(service, /status=eq\.approved/)
 })
 
 test('ZIP retry uses the same unique object path idempotently', () => {
