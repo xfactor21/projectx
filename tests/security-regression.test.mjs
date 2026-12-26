@@ -5,8 +5,8 @@ import { execFileSync } from 'node:child_process'
 
 const read = (path) => fs.readFileSync(path, 'utf8')
 
-test('release version is v3.09 after compact Command acceptance pass', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '3.1.1')
+test('release version is v3.12 after Companion reliability repairs', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '3.1.2')
 })
 
 test('desktop Supabase sessions use protected persistence, not localStorage', () => {
@@ -143,18 +143,18 @@ test('project cards expose build runtime git and deployment as separate health f
 })
 
 
-test('v3.09 build identity matches app native and artifact metadata', () => {
+test('v3.12 build identity matches app native and artifact metadata', () => {
   const version = read('src/version.ts')
   const tauri = read('src-tauri/tauri.conf.json')
   const cargo = read('src-tauri/Cargo.toml')
   const windows = read('.github/workflows/windows-desktop.yml')
   const android = read('.github/workflows/android-companion.yml')
-  assert.match(version, /APP_VERSION = '3\.11'/)
-  assert.match(version, /APP_SEMVER = '3\.1\.1'/)
-  assert.match(tauri, /"version": "3\.1\.1"/)
-  assert.match(cargo, /version = "3\.1\.1"/)
-  assert.match(windows, /ProjectX-12\.15-v3\.11-companion-quality/)
-  assert.match(android, /PROJECTX_ANDROID_VERSION: 3\.1\.1/)
+  assert.match(version, /APP_VERSION = '3\.12'/)
+  assert.match(version, /APP_SEMVER = '3\.1\.2'/)
+  assert.match(tauri, /"version": "3\.1\.2"/)
+  assert.match(cargo, /version = "3\.1\.2"/)
+  assert.match(windows, /ProjectX-12\.26-v3\.12-companion-reliability/)
+  assert.match(android, /PROJECTX_ANDROID_VERSION: 3\.1\.2/)
 })
 
 
