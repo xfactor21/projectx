@@ -11,16 +11,24 @@ export default async function handler(request: any, response: any) {
   const provider = request.body?.provider
   if (!['github', 'vercel'].includes(provider)) return response.status(400).json({ ok: false, message: 'Provider must be github or vercel.' })
   try {
-    const state = createProviderState(user.id, provider)
     const redirectUri = `${requestOrigin(request)}/api/provider-callback`
     if (provider === 'github') {
       const clientId = process.env.GITHUB_CLIENT_ID
       if (!clientId) throw new Error('GitHub App client ID is not configured.')
-      const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, state })
+      const { state, codeChallenge } = await createProviderState(user.id, provider, redirectUri)
+      if (!codeChallenge) throw new Error('GitHub authorization requires a PKCE challenge.')
+      const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        state,
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+      })
       return response.status(200).json({ ok: true, authorizationUrl: `https://github.com/login/oauth/authorize?${params}` })
     }
     const slug = process.env.VERCEL_INTEGRATION_SLUG
     if (!slug) throw new Error('Vercel Integration slug is not configured.')
+    const { state } = await createProviderState(user.id, provider, redirectUri)
     response.status(200).json({ ok: true, authorizationUrl: `https://vercel.com/integrations/${encodeURIComponent(slug)}/new?state=${encodeURIComponent(state)}` })
   } catch (error) {
     response.status(503).json({ ok: false, message: error instanceof Error ? error.message : 'Provider connection is unavailable.' })
