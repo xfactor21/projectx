@@ -90,10 +90,10 @@ export async function listRemoteActions(limit = 100): Promise<RemoteAction[]> {
   return companionRequest<RemoteAction[]>(`/rest/v1/projectx_remote_actions?select=*&order=created_at.desc&limit=${safeLimit}`)
 }
 
-export async function approveRemoteAction(id: string, requestingDeviceId: string): Promise<RemoteAction> {
+export async function approveRemoteAction(id: string, approvingDeviceId: string): Promise<RemoteAction> {
   const rows = await companionRequest<RemoteAction[]>('/rest/v1/rpc/projectx_approve_remote_action', {
     method: 'POST',
-    body: JSON.stringify({ p_action_id: id, p_requesting_device_id: requestingDeviceId }),
+    body: JSON.stringify({ p_action_id: id, p_approving_device_id: approvingDeviceId }),
   })
   const approved = rows?.[0]
   if (!approved?.id) throw new Error('The action could not be approved. Reconnect this device and confirm the Windows host is still registered.')
