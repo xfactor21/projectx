@@ -1,4 +1,6 @@
 import { getDesktopHost } from './desktop'
+import { apiFetch, HOSTED_API_ORIGIN, isNativeShell, API_NOT_CONFIGURED_MESSAGE } from './apiOrigin'
+import { openHostedLink } from './externalLinks'
 const BUILD_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 const BUILD_SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || ''
 const CONFIG_KEY = 'projectx.supabase.config.v1'
@@ -216,6 +218,116 @@ export async function signInWithPassword(email: string, password: string): Promi
   await saveSessionVerified(session)
   return session
 }
+export type OAuthIdentityProvider = 'google' | 'github'
+
+// Identity sign-in (who you are to project.X Cloud) via Supabase Auth.
+// GitHub sign-in flows through: Supabase returns a GitHub provider_token,
+// which we hand to the project.X API to validate and store encrypted as the
+// in-app GitHub connection, so one GitHub sign-in covers both identity and
+// GitHub API access. Google is identity-only. Vercel authorization remains
+// a separate ConnectionCenter step. Email/password remains available.
+export function oauthRedirectUrl(): string {
+  // Web: return to this origin. Native shells: Supabase must redirect to a
+  // real HTTPS page — the API deployment's /api/oauth-return — which hands
+  // the session back via the projectx:// deep link (Android) or a copyable
+  // return link (Windows paste fallback). Redirecting to tauri://localhost
+  // or https://localhost never worked: those origins are not allowlisted in
+  // Supabase, so it fell back to the (paused) site URL, and Google refuses
+  // embedded webviews outright.
+  if (isNativeShell()) {
+    if (!HOSTED_API_ORIGIN) throw new Error(API_NOT_CONFIGURED_MESSAGE)
+    return `${HOSTED_API_ORIGIN}/api/oauth-return`
+  }
+  return `${window.location.origin}/?auth=oauth`
+}
+
+export function buildOAuthAuthorizeUrl(provider: OAuthIdentityProvider, redirectTo: string = oauthRedirectUrl()): string {
+  if (!isSupabaseConfigured()) throw new Error('project.X Cloud is unavailable in this build, so Google/GitHub sign-in cannot start.')
+  const params = new URLSearchParams({ provider, redirect_to: redirectTo })
+  // GitHub: request API scopes at sign-in so the returned provider_token can
+  // power in-app GitHub features (repo list incl. private) without a second
+  // authorization. Google needs no extra scopes (identity only).
+  if (provider === 'github') params.set('scopes', 'read:user user:email repo')
+  return `${getSupabaseUrl()}/auth/v1/authorize?${params}`
+}
+
+export async function signInWithOAuth(provider: OAuthIdentityProvider): Promise<string> {
+  const url = buildOAuthAuthorizeUrl(provider)
+  const label = provider === 'google' ? 'Google' : 'GitHub'
+  if (isNativeShell()) {
+    // System browser, never the embedded webview (Google blocks those).
+    await openHostedLink(url)
+    return `${label} sign-in opened in your browser. Finish there — project.X will reopen signed in, or paste the return link shown in the browser into the box below.`
+  }
+  window.location.assign(url)
+  return `Redirecting to ${label} sign-in…`
+}
+
+async function completeOAuthFromHash(hash: URLSearchParams): Promise<SupabaseSession | null> {
+  const error = hash.get('error_description') || hash.get('error')
+  if (error) throw new Error(`OAuth sign-in failed: ${error}. Email sign-in is still available.`)
+  const accessToken = hash.get('access_token')
+  if (!accessToken) return null
+  const user = await request<SupabaseUser>('/auth/v1/user', { method: 'GET' }, accessToken)
+  const expiresIn = Number(hash.get('expires_in') || 3600)
+  const session = parseSession({
+    access_token: accessToken,
+    refresh_token: hash.get('refresh_token') || undefined,
+    expires_in: expiresIn,
+    expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+    token_type: hash.get('token_type') || 'bearer',
+    user,
+  })
+  if (!session) throw new Error('OAuth sign-in returned an invalid session. Try again or use email sign-in.')
+  await saveSessionVerified(session)
+  // GitHub flow-through: capture the provider token Supabase returned and
+  // hand it to the API for validation + encrypted storage. Never persist it
+  // client-side. Failure is non-fatal: identity sign-in already succeeded
+  // and GitHub can still be authorized separately in ConnectionCenter.
+  const providerToken = hash.get('provider_token')
+  if (providerToken) {
+    try {
+      const response = await apiFetch('/api/provider-token', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'github', providerToken }),
+      })
+      const body = await response.json().catch(() => ({})) as { connected?: boolean; message?: string }
+      window.dispatchEvent(new CustomEvent('projectx:github-flow-through', {
+        detail: { connected: Boolean(response.ok && body.connected), message: body.message || '' },
+      }))
+    } catch (flowError) {
+      window.dispatchEvent(new CustomEvent('projectx:github-flow-through', {
+        detail: { connected: false, message: flowError instanceof Error ? flowError.message : 'GitHub API connection could not be stored; authorize GitHub in ConnectionCenter.' },
+      }))
+    }
+  }
+  return session
+}
+
+export async function completeOAuthRedirect(): Promise<SupabaseSession | null> {
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  if (!hash.get('access_token') && !hash.get('error') && !hash.get('error_description')) return null
+  try {
+    return await completeOAuthFromHash(hash)
+  } finally {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search.replace(/[?&]auth=oauth/, '')}`)
+  }
+}
+
+/**
+ * Complete sign-in from a projectx://auth#… deep link (Android) or the same
+ * link pasted by the user (Windows fallback from /api/oauth-return).
+ */
+export async function completeOAuthFromUrl(value: string): Promise<SupabaseSession> {
+  const trimmed = value.trim()
+  const hashIndex = trimmed.indexOf('#')
+  if (hashIndex < 0) throw new Error('That return link has no sign-in result in it. Copy the full link from the browser page.')
+  const session = await completeOAuthFromHash(new URLSearchParams(trimmed.slice(hashIndex + 1)))
+  if (!session) throw new Error('That return link did not contain a session. Try Google/GitHub sign-in again, or use email.')
+  return session
+}
+
 export async function refreshSession(session = loadSession()): Promise<SupabaseSession | null> {
   if (!session?.refresh_token) return session
   const result = await request<unknown>('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: session.refresh_token }) })

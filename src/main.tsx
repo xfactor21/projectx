@@ -12,13 +12,13 @@ import ThemeEnvironmentLayer from './ThemeEnvironmentLayer.tsx'
 import ArtworkAutoDiscovery from './ArtworkAutoDiscovery.tsx'
 import SurfaceCoordinator from './SurfaceCoordinator.tsx'
 import UtilityHub from './UtilityHub.tsx'
-import SettingsPanel from './SettingsPanel.tsx'
+import SettingsPanel from './SettingsPanelV307.tsx'
 import AppSplash from './AppSplash.tsx'
 import EmbeddedPreview from './EmbeddedPreview.tsx'
 import ConnectionCenter from './ConnectionCenter.tsx'
 import { installTauriDesktopBridge } from './services/tauriDesktop'
 import { applySettings } from './services/settings'
-import { bootstrapSecureSession } from './services/supabase'
+import { bootstrapSecureSession, completeOAuthFromUrl, completeOAuthRedirect } from './services/supabase'
 import { startPlanetXAnalytics } from './services/planetxAnalytics'
 import './viewModes.css'
 import './immersiveThemes.css'
@@ -66,6 +66,13 @@ import './environmentIsolationV31.css'
 import './uxStabilizationV32.css'
 import './themeSwitcherV301.css'
 import './projectHealthV301.css'
+import './desktopDensityV303.css'
+import './experienceV305.css'
+import './experienceV306.css'
+import './experienceV307.css'
+import './experienceV308.css'
+import './experienceV309.css'
+import './v311.css'
 
 async function start() {
   installTauriDesktopBridge()
@@ -74,6 +81,25 @@ async function start() {
 
   // Restore the protected desktop cloud session before React reads auth state.
   await bootstrapSecureSession()
+  // Complete a Google/GitHub identity sign-in returning from Supabase Auth.
+  await completeOAuthRedirect().catch((error) => console.error('OAuth sign-in did not complete.', error))
+
+  // Android Companion: Google/GitHub sign-in returns from the system browser
+  // through the projectx://auth deep link (see api/oauth-return.ts).
+  const capacitorApp = (window as Window & { Capacitor?: { Plugins?: { App?: {
+    addListener(event: string, callback: (data: { url: string }) => void): Promise<unknown>
+    getLaunchUrl(): Promise<{ url: string } | undefined>
+  } } } }).Capacitor?.Plugins?.App
+  if (capacitorApp) {
+    const handleDeepLink = (url?: string) => {
+      if (!url || !url.startsWith('projectx://auth')) return
+      void completeOAuthFromUrl(url)
+        .then(() => window.dispatchEvent(new CustomEvent('projectx:supabase-session-changed')))
+        .catch((error) => console.error('Deep-link sign-in did not complete.', error))
+    }
+    void capacitorApp.addListener('appUrlOpen', (data) => handleDeepLink(data.url))
+    void capacitorApp.getLaunchUrl().then((launch) => handleDeepLink(launch?.url)).catch(() => undefined)
+  }
 
   window.addEventListener('projectx:open-add-project', () => {
     window.dispatchEvent(new CustomEvent('projectx:open-utility', { detail: { category: 'projects' } }))

@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    net::UdpSocket,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Mutex, OnceLock},
@@ -12,6 +12,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::State;
+
+#[cfg(windows)]
+use std::collections::BTreeSet;
+#[cfg(not(windows))]
+use std::net::UdpSocket;
 
 static PREVIEW_PROCESSES: OnceLock<Mutex<BTreeMap<u32, PathBuf>>> = OnceLock::new();
 fn processes() -> &'static Mutex<BTreeMap<u32, PathBuf>> {
@@ -113,19 +118,73 @@ fn package_uses(root: &Path, dependency: &str) -> bool {
     })
 }
 
-fn local_ipv4() -> Option<String> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    let address = socket.local_addr().ok()?;
-    address.ip().is_ipv4().then(|| address.ip().to_string())
+fn is_private_ipv4(value: &str) -> bool {
+    value.parse::<Ipv4Addr>().map(|address| address.is_private()).unwrap_or(false)
 }
 
-fn lan_url(local_url: &str) -> Option<String> {
-    let mut parsed = url::Url::parse(local_url).ok()?;
-    let host = parsed.host_str()?;
-    if !matches!(host, "localhost" | "127.0.0.1" | "0.0.0.0" | "::1") { return Some(local_url.to_string()); }
-    parsed.set_host(Some(&local_ipv4()?)).ok()?;
-    Some(parsed.to_string())
+#[cfg(windows)]
+fn local_ipv4_candidates() -> Vec<String> {
+    // Enumerate active Windows interfaces directly; no Internet route is required.
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+Get-NetIPConfiguration |
+  Where-Object { $_.NetAdapter.Status -eq 'Up' } |
+  ForEach-Object {
+    $configuration = $_
+    $physicalPriority = if ($configuration.NetAdapter.HardwareInterface) { 0 } else { 1 }
+    $gatewayPriority = if ($configuration.IPv4DefaultGateway) { 0 } else { 1 }
+    foreach ($address in @($configuration.IPv4Address)) {
+      if ($null -ne $address -and $null -ne $address.IPAddress) {
+        "$physicalPriority|$gatewayPriority|$($address.IPAddress)"
+      }
+    }
+  }
+"#;
+    let Ok(output) = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script]).output()
+    else { return Vec::new() };
+    if !output.status.success() { return Vec::new(); }
+    let mut addresses = String::from_utf8_lossy(&output.stdout).lines()
+        .filter_map(|line| {
+            let mut fields = line.trim().splitn(3, '|');
+            let physical = fields.next()?.parse::<u8>().ok()?;
+            let gateway = fields.next()?.parse::<u8>().ok()?;
+            let address = fields.next()?.trim();
+            if !is_private_ipv4(address) { return None; }
+            Some(((physical, gateway), address.to_string()))
+        }).collect::<Vec<_>>();
+    addresses.sort_by_key(|(priority, _)| *priority);
+    let mut seen = BTreeSet::new();
+    addresses.into_iter()
+        .filter_map(|(_, address)| seen.insert(address.clone()).then_some(address))
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn local_ipv4_candidates() -> Vec<String> {
+    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
+    if socket.connect("8.8.8.8:80").is_err() { return Vec::new(); }
+    let Ok(address) = socket.local_addr() else { return Vec::new() };
+    let value = address.ip().to_string();
+    if is_private_ipv4(&value) { vec![value] } else { Vec::new() }
+}
+
+fn lan_urls_for_candidates(local_url: &str, candidates: &[String]) -> Vec<String> {
+    let Ok(parsed) = url::Url::parse(local_url) else { return Vec::new() };
+    let Some(host) = parsed.host_str() else { return Vec::new() };
+    if !matches!(host, "localhost" | "127.0.0.1" | "0.0.0.0" | "::1") {
+        return vec![local_url.to_string()];
+    }
+    candidates.iter().filter(|address| is_private_ipv4(address))
+        .filter_map(|address| {
+            let mut candidate = parsed.clone();
+            candidate.set_host(Some(address.as_str())).ok()?;
+            Some(candidate.to_string())
+        }).collect()
+}
+
+fn lan_urls(local_url: &str) -> Vec<String> {
+    lan_urls_for_candidates(local_url, &local_ipv4_candidates())
 }
 
 fn enable_network_access(command: &mut Command, root: &Path) {
@@ -347,15 +406,33 @@ pub(crate) fn run_preview_project(
         ));
     }
 
+    let network_url = if network_access.unwrap_or(false) {
+        let candidates = url.as_deref().map(lan_urls).unwrap_or_default();
+        let candidate = candidates.iter()
+            .find(|candidate| crate::local_dev_url::is_reachable(candidate)).cloned();
+        if candidate.is_none() {
+            terminate_process_tree(&mut child);
+            processes().lock().map_err(|_| "Preview process registry is unavailable.".to_string())?.remove(&pid);
+            let detail = if candidates.is_empty() {
+                "No active private IPv4 address was found on this PC. Connect to Wi-Fi or Ethernet and retry."
+            } else {
+                "The server did not accept connections on any active private network address. Allow Node through Windows Firewall on Private networks and keep the phone and PC on the same Wi-Fi."
+            };
+            return Err(format!("{} project.X stopped the process instead of reporting a false mobile-preview success.", detail));
+        }
+        candidate
+    } else { None };
     let mut output = format!(
         "Started {manager} run {script} at {}.",
         url.as_deref().unwrap_or_default()
     );
+    if let Some(lan) = network_url.as_deref() {
+        output.push_str(&format!(" Verified LAN preview: {lan}"));
+    }
     if let Some(note) = install_note {
         output = format!("{note}\n{output}");
     }
 
-    let network_url = if network_access.unwrap_or(false) { url.as_deref().and_then(lan_url) } else { None };
     Ok(PreviewRunResult {
         ok: true,
         output,
@@ -398,9 +475,23 @@ pub(crate) fn stop_preview_project(pid: u32) -> Result<ExecResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    #[test]
+    fn private_ipv4_filter_excludes_loopback_link_local_and_public_addresses() {
+        assert!(is_private_ipv4("10.0.0.4"));
+        assert!(is_private_ipv4("172.16.1.4"));
+        assert!(is_private_ipv4("192.168.1.20"));
+        assert!(!is_private_ipv4("172.32.1.4"));
+        assert!(!is_private_ipv4("127.0.0.1"));
+        assert!(!is_private_ipv4("169.254.1.2"));
+        assert!(!is_private_ipv4("8.8.8.8"));
+    }
+    #[test]
+    fn local_preview_urls_use_each_private_adapter_without_an_internet_route() {
+        let addresses = vec!["192.168.1.20".to_string(),"10.0.0.4".to_string(),"169.254.1.2".to_string(),"8.8.8.8".to_string()];
+        assert_eq!(lan_urls_for_candidates("http://localhost:5173/app",&addresses),vec!["http://192.168.1.20:5173/app".to_string(),"http://10.0.0.4:5173/app".to_string()]);
+    }
     #[test]
     fn external_preview_urls_remain_unchanged() {
-        assert_eq!(lan_url("https://preview.example.com/app").as_deref(), Some("https://preview.example.com/app"));
+        assert_eq!(lan_urls_for_candidates("https://preview.example.com/app",&[]),vec!["https://preview.example.com/app".to_string()]);
     }
 }

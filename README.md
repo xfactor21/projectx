@@ -4,7 +4,9 @@ project.X is a standalone Windows project manager built with Tauri, React, TypeS
 
 This README describes only functionality that exists in the current codebase.
 
-Current stabilization build: **v3.01** (`3.0.1`), with Windows and Android artifacts named `projectX_v3.01_six-phase-stabilization_Oct-27`.
+Current stabilization candidate: **v3.12** (`3.1.2`), source branch `feat/v312-companion-reliability`, tracked by [PR #15](https://github.com/xfactor21/projectx/pull/15). Windows and Android internal-test artifacts use `ProjectX-12.26-v3.12-companion-reliability`. This candidate is built and CI-verified but remains unmerged; `develop` and `main` are unchanged.
+
+v3.11 requires the API as its own non-paused deployment (the web UI stays paused): see `docs/api-deployment-v311.md`. Native builds take the API origin from `VITE_PROJECTX_API_ORIGIN` at build time and fail honestly without it.
 
 ## Requirements
 
@@ -49,7 +51,7 @@ cd android
 ./gradlew assembleDebug
 ```
 
-The GitHub Android workflow runs these steps with Node 22 and publishes a versioned debug APK artifact. Production APKs include the managed project.X Cloud URL and browser-safe publishable key at build time; users only create an account or sign in.
+The Android PR workflow publishes a debug APK for review. The dedicated `mobile/android-companion-build` workflow publishes a stable-signed internal-test APK for update testing; it is not Play Store release-signed. Consumer APKs include the managed project.X Cloud URL and browser-safe publishable key at build time; users only create an account or sign in.
 
 ## Environment configuration
 
