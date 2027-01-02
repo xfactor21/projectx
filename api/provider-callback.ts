@@ -1,7 +1,6 @@
 /// <reference types="node" />
-import { encryptToken, saveProviderConnection, verifyProviderState } from './_provider-store.js'
+import { consumeProviderState, encryptToken, saveProviderConnection } from './_provider-store.js'
 import { fetchWithTimeout } from './_auth.js'
-import { requestOrigin } from './_cors.js'
 
 function page(response: any, status: number, title: string, detail: string) {
   const escape = (value: string) => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] || character)
@@ -10,16 +9,22 @@ function page(response: any, status: number, title: string, detail: string) {
 }
 
 export default async function handler(request: any, response: any) {
+  if (request.method !== 'GET') {
+    response.setHeader('Allow', 'GET')
+    return response.status(405).end('Method not allowed.')
+  }
   try {
+    const stateValue = String(request.query?.state || '')
+    const { payload: state, codeVerifier } = await consumeProviderState(stateValue)
+    if (request.query?.error) throw new Error('Provider authorization was canceled or denied.')
     const code = String(request.query?.code || '')
-    const state = verifyProviderState(String(request.query?.state || ''))
     if (!code) throw new Error('The provider did not return an authorization code.')
-    const redirectUri = `${requestOrigin(request)}/api/provider-callback`
+    const redirectUri = state.redirectUri
     if (state.provider === 'github') {
       const clientId = process.env.GITHUB_CLIENT_ID || ''
       const clientSecret = process.env.GITHUB_CLIENT_SECRET || ''
       if (!clientId || !clientSecret) throw new Error('GitHub OAuth credentials are not configured on the project.X API.')
-      const exchange = await fetchWithTimeout('https://github.com/login/oauth/access_token', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri }) }, 15_000)
+      const exchange = await fetchWithTimeout('https://github.com/login/oauth/access_token', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri, code_verifier: codeVerifier }) }, 15_000)
       const token = await exchange.json() as { access_token?: string; scope?: string; error_description?: string }
       if (!exchange.ok || !token.access_token) throw new Error(token.error_description || 'GitHub token exchange failed.')
       const accountResponse = await fetchWithTimeout('https://api.github.com/user', { headers: { Authorization: `Bearer ${token.access_token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } }, 10_000)
