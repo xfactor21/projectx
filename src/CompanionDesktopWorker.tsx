@@ -52,7 +52,7 @@ function approvalPrompt(action: RemoteAction) {
     typeof action.payload?.destination === 'string' ? `Destination: ${action.payload.destination}` : '',
     typeof action.payload?.fileName === 'string' ? `Package: ${action.payload.fileName}` : '',
   ].filter(Boolean)
-  return window.confirm(`Approve this Companion action on the Windows host?\\n\\n${details.join('\\n')}\\n\\nOnly approve actions you recognize.`)
+  return window.confirm(`Approve this Companion action on the Windows host?\n\n${details.join('\n')}\n\nOnly approve actions you recognize.`)
 }
 
 function desktopDeviceId() {
