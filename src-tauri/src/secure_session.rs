@@ -125,7 +125,7 @@ pub(crate) fn load_secure_session(app: AppHandle) -> Result<Option<String>, Stri
         let protected = fs::read(&path)
             .map_err(|error| format!("Unable to read protected cloud session: {error}"))?;
         let decoded = unprotect_bytes(&protected)?;
-        return String::from_utf8(decoded)
+        String::from_utf8(decoded)
             .map(Some)
             .map_err(|_| "Protected cloud session is not valid UTF-8.".to_string());
     }
