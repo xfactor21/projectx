@@ -3,7 +3,7 @@ import { completeOAuthFromUrl, fetchCloudProjects, getFreshSession, isSupabaseCo
 import { connectProvider, fetchProviderConnection, type ProviderConnectionState } from './services/providerConnections'
 import { fetchVercelDeployments, type VercelDeployment } from './services/vercel'
 import { deployGitHubProject } from './services/vercelDeploy'
-import { approveRemoteAction, listCompanionDevices, listRemoteActions, queueRemoteAction, registerCompanionDevice, transitionRemoteAction } from './services/companion'
+import { listCompanionDevices, listRemoteActions, queueRemoteAction, registerCompanionDevice, transitionRemoteAction } from './services/companion'
 import { uploadCompanionZip, type CompanionUploadProgress } from './services/companionPackages'
 import { APP_VERSION } from './version'
 import type { CloudProject, SupabaseSession } from './services/supabase'
@@ -324,7 +324,6 @@ export default function CompanionApp() {
       })
       const action = rows[0]
       if (!action?.id) throw new Error('The remote action was not created.')
-      await approveRemoteAction(action.id, deviceId())
       setMessage(`${project.name}: action queued for ${windowsDevice.name}. Waiting for the Windows host to confirm completion.`)
       setTab('actions')
       await refresh(session, true)
@@ -367,7 +366,6 @@ export default function CompanionApp() {
       })
       const next = rows[0]
       if (!next?.id) throw new Error('The retry action could not be created.')
-      await approveRemoteAction(next.id, deviceId())
       setMessage(`${actionLabel(action)} queued again. Waiting for the Windows host to confirm completion.`)
       setActionFilter('active')
       await refresh(session, true)
@@ -396,7 +394,6 @@ export default function CompanionApp() {
       const action = rows[0]
       if (!action?.id) throw new Error('The package action could not be created.')
       setLastPackageActionId(action.id)
-      await approveRemoteAction(action.id, deviceId())
       const offline = !isFresh(windowsDevice)
       setMessage(offline ? `${packageFile.name} uploaded and queued. ${windowsDevice.name} will process it when online.` : `${packageFile.name} uploaded and queued for ${windowsDevice.name}. Waiting for Windows to confirm import.`)
       setPackageFile(null)
@@ -427,7 +424,6 @@ export default function CompanionApp() {
       })
       const action = rows[0]
       if (!action?.id) throw new Error('The launch request could not be created.')
-      await approveRemoteAction(action.id, deviceId())
       if (destination === 'mobile') localStorage.setItem(PENDING_MOBILE_LAUNCH_KEY, action.id)
       setLaunchProject(null)
       setMessage(destination === 'mobile' ? `Launch request queued for ${project.name}. The preview will open here after Windows confirms the server and LAN address.` : `Launch request queued for ${project.name}. Waiting for Windows to start the project.X Preview.`)
