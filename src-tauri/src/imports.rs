@@ -359,7 +359,6 @@ fn validated_zip(path: &str) -> Result<PathBuf, String> {
     if !zip.is_file() {
         return Err("The selected ZIP path is not a regular file.".into());
     }
-    validate_zip_archive(&zip)?;
     Ok(zip)
 }
 
