@@ -127,7 +127,7 @@ pub(crate) fn load_secure_session(app: AppHandle) -> Result<Option<String>, Stri
         let decoded = unprotect_bytes(&protected)?;
         String::from_utf8(decoded)
             .map(Some)
-            .map_err(|_| "Protected cloud session is not valid UTF-8.".to_string());
+            .map_err(|_| "Protected cloud session is not valid UTF-8.".to_string())
     }
     #[cfg(not(windows))]
     {
