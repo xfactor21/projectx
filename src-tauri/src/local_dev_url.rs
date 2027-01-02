@@ -37,7 +37,10 @@ fn valid_loopback_url(value: &str) -> Option<url::Url> {
 
 fn valid_http_url(value: &str) -> Option<url::Url> {
     let parsed = url::Url::parse(value).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() || parsed.port().is_none() {
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || parsed.port().is_none()
+    {
         return None;
     }
     Some(parsed)
@@ -75,7 +78,9 @@ pub(crate) fn is_listening(value: &str) -> bool {
 }
 
 pub(crate) fn is_reachable(value: &str) -> bool {
-    let Some(parsed) = valid_http_url(value) else { return false; };
+    let Some(parsed) = valid_http_url(value) else {
+        return false;
+    };
     let Some(host) = parsed.host_str() else {
         return false;
     };

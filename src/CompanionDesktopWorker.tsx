@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { getDesktopHost } from './services/desktop'
-import { claimPendingActions, listCompanionDevices, registerCompanionDevice, updateRemoteAction } from './services/companion'
+import { approveRemoteAction, claimPendingActions, listCompanionDevices, listRemoteActions, registerCompanionDevice, transitionRemoteAction } from './services/companion'
 import { createCompanionZipSignedUrl, deleteCompanionZip } from './services/companionPackages'
 import { getFreshSession, loadSession, upsertCloudProjects } from './services/supabase'
 import { projectInventorySignature, reconcileCloudProjectInventory, syncLocalProjects } from './services/projectCloudSync'
@@ -40,6 +40,19 @@ function errorMessage(error: unknown) {
 
 function preferredRunScript(scripts: string[] = []) {
   return ['dev', 'web', 'start', 'serve'].find((script) => scripts.includes(script)) || ''
+}
+
+function approvalPrompt(action: RemoteAction) {
+  const details = [
+    `Action: ${action.action_type}`,
+    `Project: ${action.project_client_id || 'Account-level action'}`,
+    `Requested by device: ${action.requested_by_device_id || 'Unknown'}`,
+    typeof action.payload?.script === 'string' ? `Script: ${action.payload.script}` : '',
+    typeof action.payload?.message === 'string' ? `Commit message: ${action.payload.message}` : '',
+    typeof action.payload?.destination === 'string' ? `Destination: ${action.payload.destination}` : '',
+    typeof action.payload?.fileName === 'string' ? `Package: ${action.payload.fileName}` : '',
+  ].filter(Boolean)
+  return window.confirm(`Approve this Companion action on the Windows host?\n\n${details.join('\n')}\n\nOnly approve actions you recognize.`)
 }
 
 function desktopDeviceId() {
@@ -116,7 +129,6 @@ async function execute(action: RemoteAction) {
   const desktop = getDesktopHost()
   if (!desktop || !action.id) return
   const source = localSource(action.project_client_id)
-  await updateRemoteAction(action.id, 'running')
   try {
     let result: unknown
     if (action.action_type === 'package.create_project' || action.action_type === 'package.update_project') {
@@ -124,18 +136,18 @@ async function execute(action: RemoteAction) {
       const fileName = String(action.payload?.fileName || 'companion-project.zip')
       if (!storagePath) throw new Error('Companion package storage path is missing.')
       if (action.action_type === 'package.update_project' && !source?.path) throw new Error('The target project is not linked to an authorized folder on this Windows device.')
-      await updateRemoteAction(action.id, 'running', { stage: 'Preparing secure package download.' })
+      await transitionRemoteAction(action.id, desktopDeviceId(), 'running', 'running', { stage: 'Preparing secure package download.' })
       const signedUrl = await createCompanionZipSignedUrl(storagePath, 600)
       const expectedSha256 = String(action.payload?.sha256 || '')
       const localZip = await desktop.downloadRemotePackage(signedUrl, fileName, expectedSha256)
       try {
         if (action.action_type === 'package.create_project') {
-          await updateRemoteAction(action.id, 'running', { stage: action.payload?.installDeps === false ? 'Validating and importing project files.' : 'Importing project and installing detected dependencies.' })
+          await transitionRemoteAction(action.id, desktopDeviceId(), 'running', 'running', { stage: action.payload?.installDeps === false ? 'Validating and importing project files.' : 'Importing project and installing detected dependencies.' })
           const initialized = await desktop.initializeZipProject(localZip, action.payload?.installDeps !== false)
           const createdProjectId = await registerInitializedProject(initialized.summary)
           result = { createdProjectId, summary: initialized.summary, install: initialized.install || null }
         } else {
-          await updateRemoteAction(action.id, 'running', { stage: 'Validating and merging project files.' })
+          await transitionRemoteAction(action.id, desktopDeviceId(), 'running', 'running', { stage: 'Validating and merging project files.' })
           const merged = await desktop.applyZipMerge(localZip, source!.path!)
           refreshUpdatedProject(action.project_client_id!, merged.summary)
           result = { summary: merged.summary, addedCount: merged.addedCount, replacedCount: merged.replacedCount, backupPath: merged.backupPath }
@@ -167,7 +179,7 @@ async function execute(action: RemoteAction) {
           const destination = String(action.payload?.destination || 'pc')
           const script = preferredRunScript(source.scripts)
           if (!script) throw new Error('This project has no supported dev, web, start or serve script.')
-          await updateRemoteAction(action.id, 'running', { stage: destination === 'mobile' ? 'Starting a LAN-accessible dev server.' : 'Starting the project.X dev server.' })
+          await transitionRemoteAction(action.id, desktopDeviceId(), 'running', 'running', { stage: destination === 'mobile' ? 'Starting a LAN-accessible dev server.' : 'Starting the project.X dev server.' })
           const run = await desktop.runDevProject(source.path, script, destination === 'mobile')
           requireSuccessfulResult(run)
           if (!run.pid || !run.url) throw new Error('The dev server started without a usable preview URL.')
@@ -208,9 +220,9 @@ async function execute(action: RemoteAction) {
         default: throw new Error(`Unsupported remote action: ${action.action_type}`)
       }
     }
-    await updateRemoteAction(action.id, 'succeeded', { result: requireSuccessfulResult(result) ?? null })
+    await transitionRemoteAction(action.id, desktopDeviceId(), 'running', 'succeeded', { result: requireSuccessfulResult(result) ?? null })
   } catch (error) {
-    await updateRemoteAction(action.id, 'failed', { error: errorMessage(error) })
+    await transitionRemoteAction(action.id, desktopDeviceId(), 'running', 'failed', { error: errorMessage(error) })
   }
 }
 
@@ -270,12 +282,34 @@ export default function CompanionDesktopWorker() {
         const companionLastSeenAt = companion?.last_seen_at || null
         const companionConnected = Boolean(companionLastSeenAt && Date.now() - new Date(companionLastSeenAt).getTime() < COMPANION_FRESH_MS)
 
-        const authorizedDeviceIds = new Set(devices.map((device) => device.device_id))
+        const authorizedDevices = new Map(devices.map((device) => [device.device_id, device]))
+        const pending = (await listRemoteActions(100)).filter((action) =>
+          action.status === 'pending' && action.target_device_id === id && Boolean(action.id),
+        )
+        for (const action of pending) {
+          const requester = action.requested_by_device_id ? authorizedDevices.get(action.requested_by_device_id) : null
+          if (!requester || requester.platform === 'windows') {
+            if (action.id) {
+              await transitionRemoteAction(action.id, id, 'pending', 'canceled', {
+                reason: 'The requesting Companion device is not registered or is not a mobile client.',
+              })
+            }
+            continue
+          }
+          if (approvalPrompt(action)) {
+            await approveRemoteAction(action.id!, id)
+          } else {
+            await transitionRemoteAction(action.id!, id, 'pending', 'canceled', {
+              reason: 'Rejected locally on the Windows host.',
+            })
+          }
+        }
+
         const actions = await claimPendingActions(id)
         for (const action of actions) {
           if (action.status !== 'running') continue
-          if (!action.requested_by_device_id || !authorizedDeviceIds.has(action.requested_by_device_id)) {
-            if (action.id) await updateRemoteAction(action.id, 'failed', { error: 'The requesting device is not registered to this project.X account.' })
+          if (!action.requested_by_device_id || !authorizedDevices.has(action.requested_by_device_id)) {
+            if (action.id) await transitionRemoteAction(action.id, id, 'running', 'failed', { error: 'The requesting device is not registered to this project.X account.' })
             continue
           }
           await execute(action)

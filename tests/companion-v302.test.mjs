@@ -24,7 +24,7 @@ test('Companion project view has explicit PC and cloud filtering', () => {
 
 test('Companion can safely cancel queued actions and retry failed actions', () => {
   assert.match(app, /async function cancelAction/)
-  assert.match(app, /updateRemoteAction\(action\.id, 'canceled'/)
+  assert.match(app, /transitionRemoteAction\(action\.id, deviceId\(\), action\.status/)
   assert.match(app, /async function retryAction/)
   assert.match(app, /action\.status !== 'failed'/)
   assert.match(app, /setActionFilter\('active'\)/)

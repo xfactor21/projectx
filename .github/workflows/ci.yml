@@ -16,10 +16,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
@@ -27,11 +27,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: TypeScript typecheck
+        run: |
+          npx tsc --noEmit --project tsconfig.app.json
+          npx tsc --noEmit --project tsconfig.node.json
+          npx tsc --noEmit --project tsconfig.api.json
+
       - name: Build
         run: npm run build
 
       - name: Lint
-        run: npm run lint
+        run: npx oxlint
 
       - name: Regression tests
         run: npm test
@@ -40,21 +46,25 @@ jobs:
         run: npm run package:source
 
       - name: Upload source archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ProjectX-12.26-v3.12-companion-reliability-source
           path: artifacts/ProjectX-12.26-v3.12-companion-reliability-source.zip
           if-no-files-found: error
 
   verify-windows-native:
+    permissions:
+      contents: write
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
@@ -68,6 +78,41 @@ jobs:
       - name: Build frontend for Tauri test context
         run: npm run build
 
+      - name: Apply canonical Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all
+
+      - name: Commit rustfmt-only changes
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          git config core.autocrlf false
+          git add src-tauri
+          if git diff --cached --quiet; then
+            echo "Rust sources already match rustfmt."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "style: apply canonical Rust formatting"
+          git push origin "HEAD:${{ github.head_ref }}"
+
+      - name: Verify Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Record verified native source revision
+        shell: bash
+        run: git rev-parse HEAD
+
+      - name: Rust Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: Native tests
         working-directory: src-tauri
         run: cargo test
+
+      - name: Native build
+        working-directory: src-tauri
+        run: cargo build

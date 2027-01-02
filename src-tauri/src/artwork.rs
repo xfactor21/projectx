@@ -131,15 +131,25 @@ fn walk(
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        let file_type = match entry.file_type() {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        // An authorized project may contain links to unrelated user folders.
+        // Never follow them during artwork discovery or return their contents to the UI.
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !ignored_dir(&name) {
                 walk(root, &path, depth + 1, output)?;
             }
-        } else if path.is_file() && image_mime(&path).is_some() {
-            if path.strip_prefix(root).is_ok() {
-                output.push(path);
-            }
+        } else if file_type.is_file()
+            && image_mime(&path).is_some()
+            && path.strip_prefix(root).is_ok()
+        {
+            output.push(path);
         }
         if output.len() >= 500 {
             break;

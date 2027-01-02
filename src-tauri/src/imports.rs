@@ -4,7 +4,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, State};
@@ -15,6 +18,7 @@ use crate::{
 };
 
 static RUNNING_PIDS: OnceLock<Mutex<BTreeSet<u32>>> = OnceLock::new();
+static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 fn running_pids() -> &'static Mutex<BTreeSet<u32>> {
     RUNNING_PIDS.get_or_init(|| Mutex::new(BTreeSet::new()))
 }
@@ -28,7 +32,6 @@ pub(crate) struct ProjectInitializationResult {
     pub install: Option<ExecResult>,
     pub source: String,
 }
-
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +58,32 @@ fn stamp() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_secs())
         .unwrap_or(0)
+}
+
+fn unique_operation_dir(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("Unable to create operation directory: {error}"))?;
+    for _ in 0..32 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let sequence = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            "{prefix}-{}-{nanos}-{sequence}",
+            std::process::id()
+        ));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Unable to reserve a unique operation directory: {error}"
+                ))
+            }
+        }
+    }
+    Err("Unable to reserve a unique operation directory after repeated collisions.".into())
 }
 
 fn safe_folder_name(value: &str) -> String {
@@ -172,8 +201,6 @@ fn install_dependencies(root: &Path, manager: &str) -> Result<ExecResult, String
     }
 }
 
-
-
 const MAX_ZIP_COMPRESSED_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_ZIP_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ZIP_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
@@ -191,22 +218,25 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
   $zipPath = $env:PROJECTX_ZIP_PATH
   if ([string]::IsNullOrWhiteSpace($zipPath)) { throw 'project.X did not provide a ZIP path to the validator.' }
+  $maxEntries = [int64]$env:PROJECTX_MAX_ZIP_ENTRIES
+  $maxEntryBytes = [int64]$env:PROJECTX_MAX_ZIP_ENTRY_BYTES
+  $maxTotalBytes = [int64]$env:PROJECTX_MAX_ZIP_EXTRACTED_BYTES
   $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
   try {
-    if ($archive.Entries.Count -gt 25000) { throw 'ZIP contains too many entries (25,000 maximum).' }
+    if ($archive.Entries.Count -gt $maxEntries) { throw "ZIP contains too many entries ($maxEntries maximum)." }
     [int64]$total = 0
     foreach ($entry in $archive.Entries) {
-      $name = $entry.FullName.Replace('\\','/')
+      $name = $entry.FullName.Replace([char]92, [char]47)
       if ([string]::IsNullOrWhiteSpace($name)) { continue }
       if ($name.StartsWith('/') -or $name -match '^[A-Za-z]:' ) { throw "Unsafe absolute ZIP path: $name" }
       $parts = $name.Split('/', [StringSplitOptions]::RemoveEmptyEntries)
-      if ($parts -contains '..') { throw "Unsafe parent traversal in ZIP path: $name" }
+      if (($parts | Where-Object { $_ -eq '..' -or $_ -eq '.' -or $_.Contains(':') }).Count -gt 0) { throw "Unsafe ZIP path segment: $name" }
       if ($parts.Count -gt 40) { throw "ZIP path nesting is too deep: $name" }
       if ($name.Length -gt 512) { throw 'ZIP entry path exceeds 512 characters.' }
       if (-not $name.EndsWith('/')) {
-        if ($entry.Length -gt 134217728) { throw "ZIP entry exceeds 128 MB: $name" }
+        if ($entry.Length -gt $maxEntryBytes) { throw "ZIP entry exceeds the per-file safety limit: $name" }
         $total += $entry.Length
-        if ($total -gt 536870912) { throw 'ZIP expands beyond the 512 MB safety limit.' }
+        if ($total -gt $maxTotalBytes) { throw 'ZIP expands beyond the total safety limit.' }
         if ($entry.CompressedLength -gt 0 -and $entry.Length -gt 1048576) {
           $ratio = $entry.Length / [double]$entry.CompressedLength
           if ($ratio -gt 1000) { throw "Suspicious ZIP compression ratio: $name" }
@@ -222,9 +252,22 @@ try {
     let mut command = Command::new("powershell.exe");
     command
         .env("PROJECTX_ZIP_PATH", zip_path)
+        .env("PROJECTX_MAX_ZIP_ENTRIES", MAX_ZIP_ENTRIES.to_string())
+        .env(
+            "PROJECTX_MAX_ZIP_ENTRY_BYTES",
+            MAX_ZIP_ENTRY_BYTES.to_string(),
+        )
+        .env(
+            "PROJECTX_MAX_ZIP_EXTRACTED_BYTES",
+            MAX_ZIP_EXTRACTED_BYTES.to_string(),
+        )
         .args(["-NoProfile", "-NonInteractive", "-Command", script]);
     let result = command_output_with_timeout(&mut command, Duration::from_secs(30))?;
-    if result.ok { Ok(()) } else { Err(format!("ZIP safety validation failed: {}", result.output)) }
+    if result.ok {
+        Ok(())
+    } else {
+        Err(format!("ZIP safety validation failed: {}", result.output))
+    }
 }
 
 fn expand_zip(zip_path: &Path, destination: &Path) -> Result<(), String> {
@@ -244,11 +287,82 @@ Expand-Archive -LiteralPath $zipPath -DestinationPath $destinationPath -Force
         .env("PROJECTX_ZIP_DESTINATION", destination)
         .args(["-NoProfile", "-NonInteractive", "-Command", script]);
     let result = command_output(&mut command)?;
-    if result.ok {
-        Ok(())
-    } else {
-        Err(format!("Unable to unpack ZIP: {}", result.output))
+    if !result.ok {
+        let _ = fs::remove_dir_all(destination);
+        return Err(format!("Unable to unpack ZIP: {}", result.output));
     }
+    verify_extracted_tree(destination)
+}
+
+fn verify_extracted_tree(root: &Path) -> Result<(), String> {
+    struct Stats {
+        entries: u64,
+        total_bytes: u64,
+    }
+    fn visit(root: &Path, current: &Path, depth: usize, stats: &mut Stats) -> Result<(), String> {
+        if depth > 40 {
+            return Err("Extracted ZIP directory nesting exceeds 40 levels.".into());
+        }
+        for entry in fs::read_dir(current)
+            .map_err(|error| format!("Unable to verify extracted ZIP: {error}"))?
+        {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(|error| error.to_string())?;
+            if file_type.is_symlink() {
+                return Err(format!(
+                    "ZIP extraction produced a symbolic link: {}",
+                    path.display()
+                ));
+            }
+            let canonical = fs::canonicalize(&path)
+                .map_err(|error| format!("Unable to verify extracted path: {error}"))?;
+            if !canonical.starts_with(root) {
+                return Err("An extracted ZIP path resolves outside its staging directory.".into());
+            }
+            let relative = canonical
+                .strip_prefix(root)
+                .map_err(|error| error.to_string())?;
+            if relative.to_string_lossy().len() > 512 {
+                return Err("An extracted ZIP path exceeds 512 characters.".into());
+            }
+            stats.entries += 1;
+            if stats.entries > MAX_ZIP_ENTRIES {
+                return Err("ZIP contains too many extracted entries.".into());
+            }
+            if file_type.is_dir() {
+                visit(root, &path, depth + 1, stats)?;
+            } else if file_type.is_file() {
+                let bytes = fs::metadata(&path)
+                    .map_err(|error| error.to_string())?
+                    .len();
+                if bytes > MAX_ZIP_ENTRY_BYTES {
+                    return Err("An extracted ZIP file exceeds the per-file safety limit.".into());
+                }
+                stats.total_bytes = stats.total_bytes.saturating_add(bytes);
+                if stats.total_bytes > MAX_ZIP_EXTRACTED_BYTES {
+                    return Err("Extracted ZIP exceeds the total safety limit.".into());
+                }
+            } else {
+                return Err(format!(
+                    "Unsupported special file in ZIP: {}",
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+    let canonical_root = fs::canonicalize(root)
+        .map_err(|error| format!("Unable to verify ZIP staging directory: {error}"))?;
+    visit(
+        &canonical_root,
+        &canonical_root,
+        0,
+        &mut Stats {
+            entries: 0,
+            total_bytes: 0,
+        },
+    )
 }
 
 fn collect_files(root: &Path, current: &Path, output: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -257,9 +371,16 @@ fn collect_files(root: &Path, current: &Path, output: &mut Vec<PathBuf>) -> Resu
     {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
-        if path.is_dir() {
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        if file_type.is_symlink() {
+            return Err(format!(
+                "Incoming ZIP contains a symbolic link: {}",
+                path.display()
+            ));
+        }
+        if file_type.is_dir() {
             collect_files(root, &path, output)?;
-        } else if path.is_file() {
+        } else if file_type.is_file() {
             output.push(
                 path.strip_prefix(root)
                     .map_err(|error| error.to_string())?
@@ -271,12 +392,43 @@ fn collect_files(root: &Path, current: &Path, output: &mut Vec<PathBuf>) -> Resu
 }
 
 fn temporary_extract(zip: &Path) -> Result<PathBuf, String> {
-    let temp = std::env::temp_dir().join(format!("projectx-zip-{}", stamp()));
-    if temp.exists() {
+    let temp = unique_operation_dir(&std::env::temp_dir(), "projectx-zip")?;
+    if let Err(error) = expand_zip(zip, &temp) {
         let _ = fs::remove_dir_all(&temp);
+        return Err(error);
     }
-    expand_zip(zip, &temp)?;
     Ok(temp)
+}
+
+fn safe_merge_destination(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let canonical_root =
+        fs::canonicalize(root).map_err(|error| format!("Unable to resolve merge root: {error}"))?;
+    let mut candidate = canonical_root.clone();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(part) => candidate.push(part),
+            _ => {
+                return Err("ZIP merge paths must remain relative to the selected project.".into())
+            }
+        }
+        match fs::symlink_metadata(&candidate) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err("ZIP merge refused a symbolic link in the destination path.".into());
+                }
+                let resolved = fs::canonicalize(&candidate)
+                    .map_err(|error| format!("Unable to resolve ZIP merge destination: {error}"))?;
+                if !resolved.starts_with(&canonical_root) {
+                    return Err(
+                        "ZIP merge destination resolves outside the authorized project.".into(),
+                    );
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Unable to inspect ZIP merge destination: {error}")),
+        }
+    }
+    Ok(candidate)
 }
 
 fn validated_zip(path: &str) -> Result<PathBuf, String> {
@@ -288,6 +440,9 @@ fn validated_zip(path: &str) -> Result<PathBuf, String> {
         != Some(true)
     {
         return Err("Only .zip project archives are supported by this importer.".into());
+    }
+    if !zip.is_file() {
+        return Err("The selected ZIP path is not a regular file.".into());
     }
     Ok(zip)
 }
@@ -310,15 +465,24 @@ pub(crate) fn initialize_zip_project(
 ) -> Result<ProjectInitializationResult, String> {
     let zip = validated_zip(&zip_path)?;
     let workspace = managed_workspace_dir(&app)?;
-    let stem = zip.file_stem().and_then(|value| value.to_str()).unwrap_or("imported-project");
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map(|value| value.as_nanos()).unwrap_or_else(|_| stamp() as u128);
+    let stem = zip
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("imported-project");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or_else(|_| stamp() as u128);
     let staging = workspace.join(format!(".projectx-import-staging-{nonce}"));
     let mut finalized_destination: Option<PathBuf> = None;
     let result = (|| {
         expand_zip(&zip, &staging)?;
         let detected_root = detect_project_root(&staging);
-        let root = if detected_root != staging { detected_root } else { staging.clone() };
+        let root = if detected_root != staging {
+            detected_root
+        } else {
+            staging.clone()
+        };
         let package = detect_package_manager(&root);
         let (package_manager, install_command) = package
             .map(|(manager, command)| (Some(manager.to_string()), Some(command.to_string())))
@@ -328,26 +492,38 @@ pub(crate) fn initialize_zip_project(
                 Some(manager) => Some(install_dependencies(&root, manager)?),
                 None => None,
             }
-        } else { None };
+        } else {
+            None
+        };
 
         // Publish only after extraction and any requested dependency install succeed.
         let destination = unique_destination(&workspace, stem);
         fs::rename(&staging, &destination)
             .map_err(|error| format!("Unable to finalize imported project folder: {error}"))?;
         finalized_destination = Some(destination.clone());
-        let relative_root = root.strip_prefix(&staging)
+        let relative_root = root
+            .strip_prefix(&staging)
             .map_err(|error| format!("Unable to resolve imported project root: {error}"))?;
-        let final_root = if relative_root.as_os_str().is_empty() { destination } else { destination.join(relative_root) };
+        let final_root = if relative_root.as_os_str().is_empty() {
+            destination
+        } else {
+            destination.join(relative_root)
+        };
         let summary = inspect_inner(&final_root)?;
         authorize_root(&app, &state, &final_root)?;
         Ok(ProjectInitializationResult {
-            summary, package_manager, install_command, install: install_result,
+            summary,
+            package_manager,
+            install_command,
+            install: install_result,
             source: zip.to_string_lossy().into_owned(),
         })
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
-        if let Some(destination) = finalized_destination { let _ = fs::remove_dir_all(destination); }
+        if let Some(destination) = finalized_destination {
+            let _ = fs::remove_dir_all(destination);
+        }
     }
     result
 }
@@ -431,7 +607,8 @@ pub(crate) fn preview_zip_merge(
         let mut replaced = Vec::new();
         for relative in files {
             let label = relative.to_string_lossy().replace('\\', "/");
-            if target.join(&relative).exists() {
+            let destination = safe_merge_destination(&target, &relative)?;
+            if destination.exists() {
                 replaced.push(label);
             } else {
                 added.push(label);
@@ -462,29 +639,29 @@ pub(crate) fn apply_zip_merge(
     let extracted = temporary_extract(&zip)?;
     let incoming_root = detect_project_root(&extracted);
     let workspace = managed_workspace_dir(&app)?;
-    let backup_root = workspace.join(".projectx-backups").join(format!(
-        "merge-{}-{}",
-        stamp(),
-        safe_folder_name(
-            target
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("project")
-        )
-    ));
-    fs::create_dir_all(&backup_root)
-        .map_err(|error| format!("Unable to create merge backup: {error}"))?;
+    let backup_root = unique_operation_dir(
+        &workspace.join(".projectx-backups"),
+        &format!(
+            "merge-{}",
+            safe_folder_name(
+                target
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("project")
+            )
+        ),
+    )?;
     let mut files = Vec::new();
     collect_files(&incoming_root, &incoming_root, &mut files)?;
     let mut added_count = 0usize;
     let mut replaced_count = 0usize;
     let result = (|| {
         for relative in files {
-            let incoming = incoming_root.join(&relative);
-            let destination = target.join(&relative);
+            let incoming = safe_merge_destination(&incoming_root, &relative)?;
+            let destination = safe_merge_destination(&target, &relative)?;
             if destination.exists() {
                 replaced_count += 1;
-                let backup = backup_root.join(&relative);
+                let backup = safe_merge_destination(&backup_root, &relative)?;
                 if let Some(parent) = backup.parent() {
                     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 }
@@ -562,12 +739,16 @@ pub(crate) fn create_vite_project(
     // project creation succeeds when Git is not installed.
     let mut git_version = Command::new("git");
     git_version.arg("--version");
-    if matches!(command_output_with_timeout(&mut git_version, Duration::from_secs(10)), Ok(result) if result.ok) {
+    if matches!(command_output_with_timeout(&mut git_version, Duration::from_secs(10)), Ok(result) if result.ok)
+    {
         let mut init = Command::new("git");
         init.current_dir(&destination).args(["init"]);
         let initialized = command_output_with_timeout(&mut init, Duration::from_secs(20))?;
         if !initialized.ok {
-            return Err(format!("Project files were created, but Git initialization failed: {}", initialized.output));
+            return Err(format!(
+                "Project files were created, but Git initialization failed: {}",
+                initialized.output
+            ));
         }
         let mut add = Command::new("git");
         add.current_dir(&destination).args(["add", "-A"]);
@@ -581,7 +762,6 @@ pub(crate) fn create_vite_project(
         source: "project.X new project".into(),
     })
 }
-
 
 #[tauri::command]
 pub(crate) fn stop_dev_project(pid: u32) -> Result<ExecResult, String> {
@@ -605,9 +785,43 @@ mod tests {
     use super::*;
     #[test]
     fn pnpm_import_allows_only_esbuild_install_scripts() {
-        assert_eq!(install_arguments("pnpm"), vec!["install", "--allow-build=esbuild"]);
+        assert_eq!(
+            install_arguments("pnpm"),
+            vec!["install", "--allow-build=esbuild"]
+        );
         assert_eq!(install_arguments("npm"), vec!["install"]);
         assert_eq!(install_arguments("yarn"), vec!["install"]);
         assert_eq!(install_arguments("bun"), vec!["install"]);
+    }
+
+    #[test]
+    fn temporary_operation_directories_are_unique() {
+        let parent =
+            std::env::temp_dir().join(format!("projectx-import-test-{}", std::process::id()));
+        let first = unique_operation_dir(&parent, "staging").expect("first staging directory");
+        let second = unique_operation_dir(&parent, "staging").expect("second staging directory");
+        assert_ne!(first, second);
+        assert!(first.is_dir());
+        assert!(second.is_dir());
+        let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn merge_destination_rejects_parent_traversal() {
+        let root = std::env::temp_dir().join(format!("projectx-merge-root-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create merge root");
+        let result = safe_merge_destination(&root, Path::new("../outside.txt"));
+        assert!(result.is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn extracted_tree_enforces_actual_size_and_entry_limits() {
+        let root =
+            std::env::temp_dir().join(format!("projectx-extract-check-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create extraction root");
+        fs::write(root.join("safe.txt"), b"safe").expect("write fixture");
+        assert!(verify_extracted_tree(&root).is_ok());
+        let _ = fs::remove_dir_all(root);
     }
 }

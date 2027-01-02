@@ -2,7 +2,7 @@ use crate::command_output_with_timeout;
 use std::{
     fs,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -41,7 +41,7 @@ fn valid_zip_signature(signature: [u8; 4]) -> bool {
     signature == *b"PK\x03\x04" || signature == *b"PK\x05\x06" || signature == *b"PK\x07\x08"
 }
 
-fn verify_sha256(path: &PathBuf, expected: &str) -> Result<(), String> {
+fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
     let normalized = expected.trim().to_ascii_lowercase();
     if normalized.len() != 64 || !normalized.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return Err("Companion package checksum was rejected.".into());
@@ -57,7 +57,9 @@ fn verify_sha256(path: &PathBuf, expected: &str) -> Result<(), String> {
     if !output.status.success() {
         return Err("Unable to verify companion package checksum.".into());
     }
-    let actual = String::from_utf8_lossy(&output.stdout).trim().to_ascii_lowercase();
+    let actual = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .to_ascii_lowercase();
     if actual != normalized {
         return Err("The downloaded package did not match the checksum produced by the phone. Send the ZIP again.".into());
     }
@@ -129,7 +131,6 @@ pub(crate) fn download_remote_package(
     Ok(destination.to_string_lossy().into_owned())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,7 +149,8 @@ mod tests {
 pub(crate) fn remove_remote_package(path: String) -> Result<(), String> {
     let cache = fs::canonicalize(std::env::temp_dir().join("projectx-companion-packages"))
         .map_err(|error| format!("Unable to access package cache: {error}"))?;
-    let file = fs::canonicalize(&path).map_err(|error| format!("Unable to access cached package: {error}"))?;
+    let file = fs::canonicalize(&path)
+        .map_err(|error| format!("Unable to access cached package: {error}"))?;
     if !file.starts_with(cache) || !file.is_file() {
         return Err("Only downloaded companion packages can be removed.".into());
     }

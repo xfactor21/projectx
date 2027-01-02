@@ -90,10 +90,10 @@ export async function listRemoteActions(limit = 100): Promise<RemoteAction[]> {
   return companionRequest<RemoteAction[]>(`/rest/v1/projectx_remote_actions?select=*&order=created_at.desc&limit=${safeLimit}`)
 }
 
-export async function approveRemoteAction(id: string, requestingDeviceId: string): Promise<RemoteAction> {
+export async function approveRemoteAction(id: string, approvingDeviceId: string): Promise<RemoteAction> {
   const rows = await companionRequest<RemoteAction[]>('/rest/v1/rpc/projectx_approve_remote_action', {
     method: 'POST',
-    body: JSON.stringify({ p_action_id: id, p_requesting_device_id: requestingDeviceId }),
+    body: JSON.stringify({ p_action_id: id, p_approving_device_id: approvingDeviceId }),
   })
   const approved = rows?.[0]
   if (!approved?.id) throw new Error('The action could not be approved. Reconnect this device and confirm the Windows host is still registered.')
@@ -107,13 +107,24 @@ export async function claimPendingActions(deviceId: string): Promise<RemoteActio
   })
 }
 
-export async function updateRemoteAction(id: string, status: RemoteActionStatus, result?: Record<string, unknown>): Promise<RemoteAction[]> {
-  return companionRequest<RemoteAction[]>(
-    `/rest/v1/projectx_remote_actions?id=eq.${encodeURIComponent(id)}`,
-    {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ status, ...(result ? { result } : {}) }),
-    },
-  )
+export async function transitionRemoteAction(
+  id: string,
+  deviceId: string,
+  expectedStatus: 'pending' | 'approved' | 'running',
+  nextStatus: 'canceled' | 'running' | 'succeeded' | 'failed',
+  result?: Record<string, unknown>,
+): Promise<RemoteAction> {
+  const rows = await companionRequest<RemoteAction[]>('/rest/v1/rpc/projectx_transition_remote_action', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_action_id: id,
+      p_device_id: deviceId,
+      p_expected_status: expectedStatus,
+      p_new_status: nextStatus,
+      p_result: result ?? null,
+    }),
+  })
+  const updated = rows?.[0]
+  if (!updated?.id) throw new Error('The action transition was rejected. Its status, device claim or authorization may have changed.')
+  return updated
 }
