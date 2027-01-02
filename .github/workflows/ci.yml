@@ -31,6 +31,7 @@ jobs:
         run: |
           npx tsc --noEmit --project tsconfig.app.json
           npx tsc --noEmit --project tsconfig.node.json
+          npx tsc --noEmit --project tsconfig.api.json
 
       - name: Build
         run: npm run build
