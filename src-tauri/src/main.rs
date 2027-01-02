@@ -232,9 +232,13 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
         let entry = entry.map_err(|error| error.to_string())?;
         let src = entry.path();
         let dest = destination.join(entry.file_name());
-        if src.is_dir() {
+        let file_type = entry.file_type().map_err(|error| format!("Unable to inspect {}: {error}", src.display()))?;
+        if file_type.is_symlink() {
+            return Err(format!("Refusing to copy symbolic link {} outside the authorized project tree.", src.display()));
+        }
+        if file_type.is_dir() {
             copy_tree(&src, &dest)?;
-        } else if src.is_file() {
+        } else if file_type.is_file() {
             fs::copy(&src, &dest)
                 .map_err(|error| format!("Unable to copy {}: {error}", src.display()))?;
         }
