@@ -72,7 +72,7 @@ export async function consumeProviderState(state: string): Promise<{ payload: St
   if (!response.ok) throw new Error('Unable to consume provider authorization state.')
   const rows = await response.json() as Array<{ user_id?: string; provider?: Provider; redirect_uri?: string; encrypted_code_verifier?: string | null }>
   const row = rows[0]
-  if (rows.length !== 1 || row?.user_id !== payload.userId || row.provider !== payload.provider || row.redirect_uri !== payload.redirectUri) {
+  if (rows.length !== 1 || !row || row.user_id !== payload.userId || row.provider !== payload.provider || row.redirect_uri !== payload.redirectUri) {
     throw new Error('Provider authorization state was already used, expired, or did not match this callback.')
   }
   const codeVerifier = row.encrypted_code_verifier ? decryptToken(row.encrypted_code_verifier) : undefined
