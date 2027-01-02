@@ -194,6 +194,10 @@ test('Companion remote-action state changes require the device-bound transition 
   assert.doesNotMatch(service, /method: 'PATCH'/)
   assert.match(worker, /transitionRemoteAction\(action\.id, desktopDeviceId\(\)/)
   assert.match(app, /transitionRemoteAction\(action\.id, deviceId\(\)/)
+  assert.doesNotMatch(app, /approveRemoteAction/)
+  assert.match(worker, /approvalPrompt\(action\)/)
+  assert.match(worker, /approveRemoteAction\(action\.id!, id\)/)
+  assert.match(migration, /action\.target_device_id = p_approving_device_id/)
 })
 
 test('ZIP import and merge reject symlinks and reserve collision-free staging directories', () => {
