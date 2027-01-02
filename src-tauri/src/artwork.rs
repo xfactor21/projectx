@@ -145,10 +145,11 @@ fn walk(
             if !ignored_dir(&name) {
                 walk(root, &path, depth + 1, output)?;
             }
-        } else if file_type.is_file() && image_mime(&path).is_some() {
-            if path.strip_prefix(root).is_ok() {
-                output.push(path);
-            }
+        } else if file_type.is_file()
+            && image_mime(&path).is_some()
+            && path.strip_prefix(root).is_ok()
+        {
+            output.push(path);
         }
         if output.len() >= 500 {
             break;
