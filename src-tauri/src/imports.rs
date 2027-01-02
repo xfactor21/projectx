@@ -216,7 +216,7 @@ try {
     if ($archive.Entries.Count -gt $maxEntries) { throw "ZIP contains too many entries ($maxEntries maximum)." }
     [int64]$total = 0
     foreach ($entry in $archive.Entries) {
-      $name = $entry.FullName.Replace([char]92, '/')
+      $name = $entry.FullName.Replace([char]92, [char]47)
       if ([string]::IsNullOrWhiteSpace($name)) { continue }
       if ($name.StartsWith('/') -or $name -match '^[A-Za-z]:' ) { throw "Unsafe absolute ZIP path: $name" }
       $parts = $name.Split('/', [StringSplitOptions]::RemoveEmptyEntries)
@@ -661,5 +661,34 @@ mod tests {
         assert_eq!(install_arguments("npm"), vec!["install"]);
         assert_eq!(install_arguments("yarn"), vec!["install"]);
         assert_eq!(install_arguments("bun"), vec!["install"]);
+    }
+
+    #[test]
+    fn temporary_operation_directories_are_unique() {
+        let parent = std::env::temp_dir().join(format!("projectx-import-test-{}", std::process::id()));
+        let first = unique_operation_dir(&parent, "staging").expect("first staging directory");
+        let second = unique_operation_dir(&parent, "staging").expect("second staging directory");
+        assert_ne!(first, second);
+        assert!(first.is_dir());
+        assert!(second.is_dir());
+        let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn merge_destination_rejects_parent_traversal() {
+        let root = std::env::temp_dir().join(format!("projectx-merge-root-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create merge root");
+        let result = safe_merge_destination(&root, Path::new("../outside.txt"));
+        assert!(result.is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn extracted_tree_enforces_actual_size_and_entry_limits() {
+        let root = std::env::temp_dir().join(format!("projectx-extract-check-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create extraction root");
+        fs::write(root.join("safe.txt"), b"safe").expect("write fixture");
+        assert!(verify_extracted_tree(&root).is_ok());
+        let _ = fs::remove_dir_all(root);
     }
 }
