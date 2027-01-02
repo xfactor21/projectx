@@ -51,7 +51,7 @@ export default {
       return Response.json({ error: 'Not found' }, { status: 404 })
     }
     if (url.pathname === '/privacy' || url.pathname === '/privacy.html') {
-      const assetUrl = new URL('/privacy.html', url.origin)
+      const assetUrl = new URL('/privacy', url.origin)
       return env.ASSETS.fetch(new Request(assetUrl, request))
     }
     const apiOnly = String(env.PROJECTX_API_ONLY || process.env.PROJECTX_API_ONLY || '')
