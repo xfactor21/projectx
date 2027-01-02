@@ -1,9 +1,9 @@
 /// <reference types="node" />
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
 import { fetchWithTimeout } from './_auth.js'
 
 type Provider = 'github' | 'vercel'
-type StatePayload = { userId: string; provider: Provider; expiresAt: number; nonce: string }
+type StatePayload = { userId: string; provider: Provider; expiresAt: number; nonce: string; redirectUri: string }
 
 function secret(name: string): string {
   const value = process.env[name]
@@ -13,23 +13,72 @@ function secret(name: string): string {
 
 function base64url(value: string | Buffer): string { return Buffer.from(value).toString('base64url') }
 
-export function createProviderState(userId: string, provider: Provider): string {
-  const payload: StatePayload = { userId, provider, expiresAt: Date.now() + 10 * 60_000, nonce: randomBytes(16).toString('hex') }
+export async function createProviderState(userId: string, provider: Provider, redirectUri: string): Promise<{ state: string; codeChallenge?: string }> {
+  const expiresAt = Date.now() + 10 * 60_000
+  const payload: StatePayload = { userId, provider, expiresAt, nonce: randomBytes(32).toString('base64url'), redirectUri }
   const encoded = base64url(JSON.stringify(payload))
   const signature = createHmac('sha256', secret('PROJECTX_OAUTH_STATE_SECRET')).update(encoded).digest('base64url')
-  return `${encoded}.${signature}`
+  const state = `${encoded}.${signature}`
+  const codeVerifier = provider === 'github' ? randomBytes(32).toString('base64url') : null
+  const { url, key } = supabaseConfig()
+  const stored = await fetchWithTimeout(`${url}/rest/v1/projectx_oauth_states`, {
+    method: 'POST',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      state_hash: createHash('sha256').update(state).digest('hex'),
+      user_id: userId,
+      provider,
+      redirect_uri: redirectUri,
+      encrypted_code_verifier: codeVerifier ? encryptToken(codeVerifier) : null,
+      expires_at: new Date(expiresAt).toISOString(),
+    }),
+  }, 10_000)
+  if (!stored.ok) throw new Error('Unable to persist one-time provider authorization state.')
+  return {
+    state,
+    ...(codeVerifier ? { codeChallenge: createHash('sha256').update(codeVerifier).digest('base64url') } : {}),
+  }
 }
 
 export function verifyProviderState(state: string): StatePayload {
-  const [encoded, supplied] = state.split('.')
+  if (state.length > 2048) throw new Error('Provider authorization state is too large.')
+  const parts = state.split('.')
+  if (parts.length !== 2) throw new Error('Provider authorization state is malformed.')
+  const [encoded, supplied] = parts
   if (!encoded || !supplied) throw new Error('Provider authorization state is malformed.')
   const expected = createHmac('sha256', secret('PROJECTX_OAUTH_STATE_SECRET')).update(encoded).digest('base64url')
   if (supplied.length !== expected.length || !timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) throw new Error('Provider authorization state is invalid.')
-  const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as StatePayload
-  if (!payload.userId || !['github', 'vercel'].includes(payload.provider) || payload.expiresAt < Date.now()) throw new Error('Provider authorization state expired or is invalid.')
+  let payload: StatePayload
+  try { payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as StatePayload }
+  catch { throw new Error('Provider authorization state is malformed.') }
+  if (!payload.userId || !['github', 'vercel'].includes(payload.provider) || !payload.nonce || !payload.redirectUri || !Number.isFinite(payload.expiresAt) || payload.expiresAt < Date.now()) {
+    throw new Error('Provider authorization state expired or is invalid.')
+  }
   return payload
 }
 
+export async function consumeProviderState(state: string): Promise<{ payload: StatePayload; codeVerifier?: string }> {
+  const payload = verifyProviderState(state)
+  const { url, key } = supabaseConfig()
+  const query = new URLSearchParams({
+    state_hash: `eq.${createHash('sha256').update(state).digest('hex')}`,
+    expires_at: `gt.${new Date().toISOString()}`,
+    select: 'user_id,provider,redirect_uri,encrypted_code_verifier',
+  })
+  const response = await fetchWithTimeout(`${url}/rest/v1/projectx_oauth_states?${query.toString()}`, {
+    method: 'DELETE',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'return=representation' },
+  }, 10_000)
+  if (!response.ok) throw new Error('Unable to consume provider authorization state.')
+  const rows = await response.json() as Array<{ user_id?: string; provider?: Provider; redirect_uri?: string; encrypted_code_verifier?: string | null }>
+  const row = rows[0]
+  if (rows.length !== 1 || row?.user_id !== payload.userId || row.provider !== payload.provider || row.redirect_uri !== payload.redirectUri) {
+    throw new Error('Provider authorization state was already used, expired, or did not match this callback.')
+  }
+  const codeVerifier = row.encrypted_code_verifier ? decryptToken(row.encrypted_code_verifier) : undefined
+  if (payload.provider === 'github' && !codeVerifier) throw new Error('GitHub authorization is missing its PKCE verifier.')
+  return { payload, codeVerifier }
+}
 function timingSafeEqual(left: Buffer, right: Buffer): boolean {
   if (left.length !== right.length) return false
   let result = 0
