@@ -3,7 +3,7 @@ import { completeOAuthFromUrl, fetchCloudProjects, getFreshSession, isSupabaseCo
 import { connectProvider, fetchProviderConnection, type ProviderConnectionState } from './services/providerConnections'
 import { fetchVercelDeployments, type VercelDeployment } from './services/vercel'
 import { deployGitHubProject } from './services/vercelDeploy'
-import { approveRemoteAction, listCompanionDevices, listRemoteActions, queueRemoteAction, registerCompanionDevice, updateRemoteAction } from './services/companion'
+import { approveRemoteAction, listCompanionDevices, listRemoteActions, queueRemoteAction, registerCompanionDevice, transitionRemoteAction } from './services/companion'
 import { uploadCompanionZip, type CompanionUploadProgress } from './services/companionPackages'
 import { APP_VERSION } from './version'
 import type { CloudProject, SupabaseSession } from './services/supabase'
@@ -345,7 +345,7 @@ export default function CompanionApp() {
     if (!window.confirm(`Cancel ${actionLabel(action)}?`)) return
     setBusy(true)
     try {
-      await updateRemoteAction(action.id, 'canceled', { canceledByDevice: deviceId() })
+      await transitionRemoteAction(action.id, deviceId(), action.status as 'pending' | 'approved', 'canceled', { canceledByDevice: deviceId() })
       setMessage(`${actionLabel(action)} canceled.`)
       await refresh(session, true)
     } catch (error) {
