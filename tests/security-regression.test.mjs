@@ -184,7 +184,7 @@ test('Companion remote-action state changes require the device-bound transition 
   const worker = read('src/CompanionDesktopWorker.tsx')
   const app = read('src/CompanionApp.tsx')
   assert.match(migration, /drop policy if exists "projectx_remote_actions_update_own"/)
-  assert.match(migration, /revoke update on table public\.projectx_remote_actions from authenticated/i)
+  assert.match(migration, /revoke update on table public\.projectx_remote_actions from public, anon, authenticated/i)
   assert.match(migration, /security definer\s+set search_path = ''/i)
   assert.match(migration, /claimed_by_device_id = p_device_id/)
   assert.match(migration, /projectx_approve_remote_action[\s\S]*?security definer/i)
