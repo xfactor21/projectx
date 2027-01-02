@@ -2,7 +2,7 @@ use crate::command_output_with_timeout;
 use std::{
     fs,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -41,7 +41,7 @@ fn valid_zip_signature(signature: [u8; 4]) -> bool {
     signature == *b"PK\x03\x04" || signature == *b"PK\x05\x06" || signature == *b"PK\x07\x08"
 }
 
-fn verify_sha256(path: &PathBuf, expected: &str) -> Result<(), String> {
+fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
     let normalized = expected.trim().to_ascii_lowercase();
     if normalized.len() != 64 || !normalized.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return Err("Companion package checksum was rejected.".into());
