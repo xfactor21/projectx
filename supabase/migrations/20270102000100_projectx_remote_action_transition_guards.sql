@@ -3,7 +3,7 @@
 drop policy if exists "projectx_remote_actions_update_own" on public.projectx_remote_actions;
 revoke update on table public.projectx_remote_actions from public, anon, authenticated;
 
-create or replace function public.projectx_approve_remote_action(p_action_id uuid, p_requesting_device_id text)
+create or replace function public.projectx_approve_remote_action(p_action_id uuid, p_approving_device_id text)
 returns setof public.projectx_remote_actions
 language sql
 security definer
@@ -14,17 +14,18 @@ as $$
   where action.id = p_action_id
     and action.user_id = (select auth.uid())
     and action.status = 'pending'
-    and action.requested_by_device_id = p_requesting_device_id
+    and action.target_device_id = p_approving_device_id
+    and action.requested_by_device_id is not null
     and exists (
       select 1 from public.projectx_devices as requester
       where requester.user_id = (select auth.uid())
-        and requester.device_id = p_requesting_device_id
+        and requester.device_id = action.requested_by_device_id
         and requester.platform <> 'windows'
     )
     and exists (
       select 1 from public.projectx_devices as host
       where host.user_id = (select auth.uid())
-        and host.device_id = action.target_device_id
+        and host.device_id = p_approving_device_id
         and host.platform = 'windows'
     )
   returning action.*;
@@ -108,12 +109,25 @@ begin
       where action.id = p_action_id
         and action.user_id = caller_id
         and action.status = p_expected_status
-        and action.requested_by_device_id = p_device_id
-        and exists (
-          select 1 from public.projectx_devices as requester
-          where requester.user_id = caller_id
-            and requester.device_id = p_device_id
-            and requester.platform <> 'windows'
+        and (
+          (
+            action.requested_by_device_id = p_device_id
+            and exists (
+              select 1 from public.projectx_devices as requester
+              where requester.user_id = caller_id
+                and requester.device_id = p_device_id
+                and requester.platform <> 'windows'
+            )
+          )
+          or (
+            action.target_device_id = p_device_id
+            and exists (
+              select 1 from public.projectx_devices as host
+              where host.user_id = caller_id
+                and host.device_id = p_device_id
+                and host.platform = 'windows'
+            )
+          )
         )
       returning action.*;
     return;
