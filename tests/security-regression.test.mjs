@@ -225,6 +225,6 @@ test('OAuth state is one-time, server-stored and GitHub uses S256 PKCE', () => {
   assert.match(migration, /enable row level security/)
   assert.match(migration, /revoke all on table public\.projectx_oauth_states from public, anon, authenticated/i)
   assert.match(migration, /grant all on table public\.projectx_oauth_states to service_role/i)
-  assert.doesNotMatch(cors, /xfactor21s-projects/)
+  assert.doesNotMatch(cors, /\^https:\/\/projectx-/)
   assert.doesNotMatch(cors, /x-forwarded-host/)
 })
