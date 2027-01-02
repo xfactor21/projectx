@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod artwork;
-mod file_browser;
 mod dev_preview;
+mod file_browser;
 mod imports;
 mod local_dev_url;
 mod preview;
@@ -232,9 +232,14 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
         let entry = entry.map_err(|error| error.to_string())?;
         let src = entry.path();
         let dest = destination.join(entry.file_name());
-        let file_type = entry.file_type().map_err(|error| format!("Unable to inspect {}: {error}", src.display()))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("Unable to inspect {}: {error}", src.display()))?;
         if file_type.is_symlink() {
-            return Err(format!("Refusing to copy symbolic link {} outside the authorized project tree.", src.display()));
+            return Err(format!(
+                "Refusing to copy symbolic link {} outside the authorized project tree.",
+                src.display()
+            ));
         }
         if file_type.is_dir() {
             copy_tree(&src, &dest)?;
@@ -381,7 +386,9 @@ fn git_summary(root: &Path) -> Option<GitSummary> {
 fn read_small_manifest(root: &Path, name: &str) -> Option<String> {
     let path = root.join(name);
     let metadata = fs::metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > 250_000 { return None; }
+    if !metadata.is_file() || metadata.len() > 250_000 {
+        return None;
+    }
     fs::read_to_string(path).ok()
 }
 
@@ -393,15 +400,23 @@ fn simple_toml_field(text: &str, sections: &[&str], field: &str) -> Option<Strin
             section = trimmed;
             continue;
         }
-        if !sections.contains(&section) || trimmed.starts_with('#') { continue; }
-        let Some((key, raw)) = trimmed.split_once('=') else { continue; };
-        if key.trim() != field { continue; }
+        if !sections.contains(&section) || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, raw)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if key.trim() != field {
+            continue;
+        }
         let value = raw.trim();
         let unquoted = if let Some(part) = value.strip_prefix('"') {
             part.split('"').next().unwrap_or("")
         } else if let Some(part) = value.strip_prefix('\'') {
             part.split('\'').next().unwrap_or("")
-        } else { value.split('#').next().unwrap_or("").trim() };
+        } else {
+            value.split('#').next().unwrap_or("").trim()
+        };
         if !unquoted.is_empty() && unquoted.len() <= 400 {
             return Some(unquoted.to_string());
         }
@@ -411,11 +426,19 @@ fn simple_toml_field(text: &str, sections: &[&str], field: &str) -> Option<Strin
 
 fn simple_yaml_field(text: &str, field: &str) -> Option<String> {
     for line in text.lines() {
-        if line.starts_with(' ') || line.starts_with('\t') { continue; }
-        let Some((key, raw)) = line.split_once(':') else { continue; };
-        if key.trim() != field { continue; }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            continue;
+        }
+        let Some((key, raw)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim() != field {
+            continue;
+        }
         let value = raw.trim().trim_matches('"').trim_matches('\'');
-        if !value.is_empty() && value.len() <= 400 { return Some(value.into()); }
+        if !value.is_empty() && value.len() <= 400 {
+            return Some(value.into());
+        }
     }
     None
 }
@@ -440,10 +463,14 @@ pub(crate) fn inspect_inner(root: &Path) -> Result<ProjectSummary, String> {
                 .get("name")
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned);
-            version = package.get("version").and_then(Value::as_str)
+            version = package
+                .get("version")
+                .and_then(Value::as_str)
                 .filter(|value| !value.trim().is_empty() && value.len() <= 64)
                 .map(ToOwned::to_owned);
-            description = package.get("description").and_then(Value::as_str)
+            description = package
+                .get("description")
+                .and_then(Value::as_str)
                 .filter(|value| !value.trim().is_empty())
                 .map(|value| value.chars().take(400).collect());
             if let Some(object) = package.get("scripts").and_then(Value::as_object) {
@@ -489,21 +516,51 @@ pub(crate) fn inspect_inner(root: &Path) -> Result<ProjectSummary, String> {
     // Read only small files at the already-authorized root; never traverse secrets.
     if version.is_none() || description.is_none() {
         for name in ["Cargo.toml", "pyproject.toml"] {
-            let Some(text) = read_small_manifest(root, name) else { continue; };
-            let sections = if name == "Cargo.toml" { &["[package]"][..] } else { &["[project]", "[tool.poetry]"][..] };
-            if version.is_none() { version = simple_toml_field(&text, sections, "version"); }
-            if description.is_none() { description = simple_toml_field(&text, sections, "description"); }
-            if version.is_some() && description.is_some() { break; }
+            let Some(text) = read_small_manifest(root, name) else {
+                continue;
+            };
+            let sections = if name == "Cargo.toml" {
+                &["[package]"][..]
+            } else {
+                &["[project]", "[tool.poetry]"][..]
+            };
+            if version.is_none() {
+                version = simple_toml_field(&text, sections, "version");
+            }
+            if description.is_none() {
+                description = simple_toml_field(&text, sections, "description");
+            }
+            if version.is_some() && description.is_some() {
+                break;
+            }
         }
         if let Some(text) = read_small_manifest(root, "pubspec.yaml") {
-            if version.is_none() { version = simple_yaml_field(&text, "version"); }
-            if description.is_none() { description = simple_yaml_field(&text, "description"); }
+            if version.is_none() {
+                version = simple_yaml_field(&text, "version");
+            }
+            if description.is_none() {
+                description = simple_yaml_field(&text, "description");
+            }
         }
         for name in ["composer.json", "deno.json"] {
-            let Some(text) = read_small_manifest(root, name) else { continue; };
+            let Some(text) = read_small_manifest(root, name) else {
+                continue;
+            };
             if let Ok(json) = serde_json::from_str::<Value>(&text) {
-                if version.is_none() { version = json.get("version").and_then(Value::as_str).filter(|v| v.len() <= 64).map(ToOwned::to_owned); }
-                if description.is_none() { description = json.get("description").and_then(Value::as_str).filter(|v| v.len() <= 400).map(ToOwned::to_owned); }
+                if version.is_none() {
+                    version = json
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .filter(|v| v.len() <= 64)
+                        .map(ToOwned::to_owned);
+                }
+                if description.is_none() {
+                    description = json
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .filter(|v| v.len() <= 400)
+                        .map(ToOwned::to_owned);
+                }
             }
         }
     }
@@ -659,9 +716,13 @@ fn validate_folder_name(name: &str) -> Result<String, String> {
     if trimmed.is_empty() || trimmed.len() > 120 {
         return Err("Folder name must be 1-120 characters.".into());
     }
-    if trimmed == "." || trimmed == ".."
-        || trimmed.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' ) || (c as u32) < 32)
-        || trimmed.ends_with('.') || trimmed.ends_with(' ')
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.chars().any(|c| {
+            matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 32
+        })
+        || trimmed.ends_with('.')
+        || trimmed.ends_with(' ')
     {
         return Err("That name cannot be used as a Windows folder name.".into());
     }
@@ -677,13 +738,17 @@ fn rename_project_folder(
 ) -> Result<ProjectSummary, String> {
     let root = ensure_authorized(&state, &path)?;
     let name = validate_folder_name(&new_name)?;
-    let parent = root.parent().ok_or("Project folder has no parent folder.")?;
+    let parent = root
+        .parent()
+        .ok_or("Project folder has no parent folder.")?;
     let destination = parent.join(&name);
     if destination == root {
         return inspect_inner(&root);
     }
     if destination.exists() {
-        return Err(format!("A folder named {name} already exists next to this project."));
+        return Err(format!(
+            "A folder named {name} already exists next to this project."
+        ));
     }
     move_tree(&root, &destination)?;
     let canonical = fs::canonicalize(&destination)
@@ -702,15 +767,24 @@ fn delete_project_folder(
     // Refuse anything that is not clearly a single project folder: a drive
     // root, the managed workspace itself, or a shallow system folder.
     if root.parent().is_none() || root.components().count() < 3 {
-        return Err("Refusing to delete that folder: it does not look like a project folder.".into());
+        return Err(
+            "Refusing to delete that folder: it does not look like a project folder.".into(),
+        );
     }
     if let Ok(workspace) = managed_workspace_dir(&app) {
-        if fs::canonicalize(&workspace).map(|w| w == root).unwrap_or(false) {
+        if fs::canonicalize(&workspace)
+            .map(|w| w == root)
+            .unwrap_or(false)
+        {
             return Err("Refusing to delete the project.X managed workspace itself.".into());
         }
     }
-    fs::remove_dir_all(&root)
-        .map_err(|error| format!("Unable to delete project folder {}: {error}", root.display()))?;
+    fs::remove_dir_all(&root).map_err(|error| {
+        format!(
+            "Unable to delete project folder {}: {error}",
+            root.display()
+        )
+    })?;
     let mut roots = state
         .authorized_roots
         .lock()
@@ -777,21 +851,38 @@ struct GitHistoryEntry {
 }
 
 #[tauri::command]
-fn git_history(path: String, state: State<'_, DesktopState>) -> Result<Vec<GitHistoryEntry>, String> {
+fn git_history(
+    path: String,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<GitHistoryEntry>, String> {
     let root = ensure_authorized(&state, &path)?;
-    if git_summary(&root).is_none() { return Ok(Vec::new()); }
+    if git_summary(&root).is_none() {
+        return Ok(Vec::new());
+    }
     let mut command = Command::new("git");
-    command.current_dir(root).args(["log", "-n", "50", "--date=short", "--pretty=format:%h%x1f%ad%x1f%s%x1e"]);
+    command.current_dir(root).args([
+        "log",
+        "-n",
+        "50",
+        "--date=short",
+        "--pretty=format:%h%x1f%ad%x1f%s%x1e",
+    ]);
     let result = command_output(&mut command)?;
-    if !result.ok { return Err(result.output); }
-    Ok(result.output.split('\u{1e}').filter_map(|line| {
-        let mut pieces = line.trim().splitn(3, '\u{1f}');
-        Some(GitHistoryEntry {
-            hash: pieces.next()?.to_string(),
-            date: pieces.next()?.to_string(),
-            subject: pieces.next()?.chars().take(300).collect(),
+    if !result.ok {
+        return Err(result.output);
+    }
+    Ok(result
+        .output
+        .split('\u{1e}')
+        .filter_map(|line| {
+            let mut pieces = line.trim().splitn(3, '\u{1f}');
+            Some(GitHistoryEntry {
+                hash: pieces.next()?.to_string(),
+                date: pieces.next()?.to_string(),
+                subject: pieces.next()?.chars().take(300).collect(),
+            })
         })
-    }).collect())
+        .collect())
 }
 
 #[tauri::command]

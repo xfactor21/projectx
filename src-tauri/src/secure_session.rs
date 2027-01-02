@@ -52,7 +52,8 @@ fn protect_bytes(content: &[u8]) -> Result<Vec<u8>, String> {
             std::io::Error::last_os_error()
         ));
     }
-    let protected = unsafe { slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    let protected =
+        unsafe { slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
     unsafe { LocalFree(output.pbData as LPVOID) };
     Ok(protected)
 }
@@ -139,7 +140,8 @@ pub(crate) fn load_secure_session(app: AppHandle) -> Result<Option<String>, Stri
 pub(crate) fn clear_secure_session(app: AppHandle) -> Result<(), String> {
     let path = session_file(&app)?;
     if path.exists() {
-        fs::remove_file(path).map_err(|error| format!("Unable to clear protected cloud session: {error}"))?;
+        fs::remove_file(path)
+            .map_err(|error| format!("Unable to clear protected cloud session: {error}"))?;
     }
     Ok(())
 }

@@ -18,7 +18,8 @@ fn validate_local_url(value: &str) -> Result<url::Url, String> {
 }
 
 fn validate_external_url(value: &str) -> Result<url::Url, String> {
-    let parsed = url::Url::parse(value).map_err(|error| format!("Invalid external URL: {error}"))?;
+    let parsed =
+        url::Url::parse(value).map_err(|error| format!("Invalid external URL: {error}"))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err("External URLs must use http or https.".into());
     }
