@@ -104,7 +104,7 @@ pub(crate) fn save_secure_session(app: AppHandle, content: String) -> Result<(),
         let protected = protect_bytes(content.as_bytes())?;
         fs::write(&path, protected)
             .map_err(|error| format!("Unable to write protected cloud session: {error}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(windows))]
     {
