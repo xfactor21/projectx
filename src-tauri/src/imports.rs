@@ -351,6 +351,18 @@ fn safe_merge_destination(root: &Path, relative: &Path) -> Result<PathBuf, Strin
     Ok(candidate)
 }
 
+fn validated_zip(path: &str) -> Result<PathBuf, String> {
+    let zip = fs::canonicalize(path).map_err(|error| format!("Unable to access ZIP: {error}"))?;
+    if zip.extension().and_then(|value| value.to_str()).map(|value| value.eq_ignore_ascii_case("zip")) != Some(true) {
+        return Err("Only .zip project archives are supported by this importer.".into());
+    }
+    if !zip.is_file() {
+        return Err("The selected ZIP path is not a regular file.".into());
+    }
+    validate_zip_archive(&zip)?;
+    Ok(zip)
+}
+
 #[tauri::command]
 pub(crate) fn select_zip_file() -> Result<Option<String>, String> {
     Ok(rfd::FileDialog::new()
