@@ -13,9 +13,10 @@ const windowsWorkflow = read('.github/workflows/windows-desktop.yml')
 const androidWorkflow = read('.github/workflows/android-companion.yml')
 const designLayer = read('src/experienceV309.css')
 
-test('Windows host only claims explicitly approved remote actions', () => {
-  assert.match(service, /status=eq\.approved/)
-  assert.doesNotMatch(service, /status=in\.\(approved,pending\)/)
+test('Windows host claims approved actions atomically for its registered device', () => {
+  assert.match(service, /projectx_claim_remote_actions/)
+  assert.match(service, /projectx_approve_remote_action/)
+  assert.doesNotMatch(service, /status=eq\.approved/)
 })
 
 test('ZIP retry uses the same unique object path idempotently', () => {
@@ -56,13 +57,13 @@ test('Workbook supports project-scoped JSON backup and restore with validation',
   assert.match(workbook, /Workbook backup restored/)
 })
 
-test('v3.09 version, Windows and Android artifact labels agree', () => {
-  assert.match(version, /APP_VERSION = '3\.11'/)
-  assert.match(version, /APP_SEMVER = '3\.1\.1'/)
-  assert.match(windowsWorkflow, /ProjectX-12\.15-v3\.11-companion-quality/)
-  assert.match(androidWorkflow, /ProjectX-12\.15-v3\.11-companion-quality/)
-  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION: 3\.1\.1/)
-  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION_CODE_BASE: 311000/)
+test('v3.12 version, Windows and Android artifact labels agree', () => {
+  assert.match(version, /APP_VERSION = '3\.12'/)
+  assert.match(version, /APP_SEMVER = '3\.1\.2'/)
+  assert.match(windowsWorkflow, /ProjectX-12\.26-v3\.12-companion-reliability/)
+  assert.match(androidWorkflow, /ProjectX-12\.26-v3\.12-companion-reliability/)
+  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION: 3\.1\.2/)
+  assert.match(androidWorkflow, /PROJECTX_ANDROID_VERSION_CODE_BASE: 312000/)
 })
 
 test('visual layer provides visible focus and reduced-motion support', () => {

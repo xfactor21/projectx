@@ -36,6 +36,16 @@ jobs:
       - name: Regression tests
         run: npm test
 
+      - name: Package versioned source archive
+        run: npm run package:source
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ProjectX-12.26-v3.12-companion-reliability-source
+          path: artifacts/ProjectX-12.26-v3.12-companion-reliability-source.zip
+          if-no-files-found: error
+
   verify-windows-native:
     runs-on: windows-latest
     timeout-minutes: 25
