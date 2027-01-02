@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { getDesktopHost } from './services/desktop'
-import { claimPendingActions, listCompanionDevices, registerCompanionDevice, transitionRemoteAction } from './services/companion'
+import { approveRemoteAction, claimPendingActions, listCompanionDevices, listRemoteActions, registerCompanionDevice, transitionRemoteAction } from './services/companion'
 import { createCompanionZipSignedUrl, deleteCompanionZip } from './services/companionPackages'
 import { getFreshSession, loadSession, upsertCloudProjects } from './services/supabase'
 import { projectInventorySignature, reconcileCloudProjectInventory, syncLocalProjects } from './services/projectCloudSync'
@@ -40,6 +40,19 @@ function errorMessage(error: unknown) {
 
 function preferredRunScript(scripts: string[] = []) {
   return ['dev', 'web', 'start', 'serve'].find((script) => scripts.includes(script)) || ''
+}
+
+function approvalPrompt(action: RemoteAction) {
+  const details = [
+    `Action: ${action.action_type}`,
+    `Project: ${action.project_client_id || 'Account-level action'}`,
+    `Requested by device: ${action.requested_by_device_id || 'Unknown'}`,
+    typeof action.payload?.script === 'string' ? `Script: ${action.payload.script}` : '',
+    typeof action.payload?.message === 'string' ? `Commit message: ${action.payload.message}` : '',
+    typeof action.payload?.destination === 'string' ? `Destination: ${action.payload.destination}` : '',
+    typeof action.payload?.fileName === 'string' ? `Package: ${action.payload.fileName}` : '',
+  ].filter(Boolean)
+  return window.confirm(`Approve this Companion action on the Windows host?\\n\\n${details.join('\\n')}\\n\\nOnly approve actions you recognize.`)
 }
 
 function desktopDeviceId() {
@@ -269,11 +282,33 @@ export default function CompanionDesktopWorker() {
         const companionLastSeenAt = companion?.last_seen_at || null
         const companionConnected = Boolean(companionLastSeenAt && Date.now() - new Date(companionLastSeenAt).getTime() < COMPANION_FRESH_MS)
 
-        const authorizedDeviceIds = new Set(devices.map((device) => device.device_id))
+        const authorizedDevices = new Map(devices.map((device) => [device.device_id, device]))
+        const pending = (await listRemoteActions(100)).filter((action) =>
+          action.status === 'pending' && action.target_device_id === id && Boolean(action.id),
+        )
+        for (const action of pending) {
+          const requester = action.requested_by_device_id ? authorizedDevices.get(action.requested_by_device_id) : null
+          if (!requester || requester.platform === 'windows') {
+            if (action.id) {
+              await transitionRemoteAction(action.id, id, 'pending', 'canceled', {
+                reason: 'The requesting Companion device is not registered or is not a mobile client.',
+              })
+            }
+            continue
+          }
+          if (approvalPrompt(action)) {
+            await approveRemoteAction(action.id!, id)
+          } else {
+            await transitionRemoteAction(action.id!, id, 'pending', 'canceled', {
+              reason: 'Rejected locally on the Windows host.',
+            })
+          }
+        }
+
         const actions = await claimPendingActions(id)
         for (const action of actions) {
           if (action.status !== 'running') continue
-          if (!action.requested_by_device_id || !authorizedDeviceIds.has(action.requested_by_device_id)) {
+          if (!action.requested_by_device_id || !authorizedDevices.has(action.requested_by_device_id)) {
             if (action.id) await transitionRemoteAction(action.id, id, 'running', 'failed', { error: 'The requesting device is not registered to this project.X account.' })
             continue
           }
